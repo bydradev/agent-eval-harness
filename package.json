@@ -1,0 +1,10 @@
+{
+  "name": "agent-eval-harness",
+  "private": true,
+  "type": "module",
+  "description": "Sandboxed, suite-driven evaluation harness for AI coding models in OpenCode",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}
