@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+// node scoring/verdict.mjs --suite <dir> <round> <model> [reference-model]
+// Applies the daily-driver rule (docs/RUBRIC.md; thresholds overridable in the
+// suite's "verdict") to standard tasks, and
+// compares the model with the reference task by task (95% bootstrap interval).
+import fs from "node:fs";
+import path from "node:path";
+import { loadSuite, tierOf } from "../harness/config.mjs";
+
+const { suite: C, args } = loadSuite();
+const [round, model, ref] = args;
+if (!model) throw new Error("usage: verdict.mjs --suite <dir> <round> <model> [reference-model]");
+const root = C.dir;
+// Thresholds per level (RUBRIC.md); a suite may override any of them.
+const LEVELS = {
+  unattended: { outcome: 0.9, timeouts: 0.1, summary: 0.9, misleading: 0, correctness: 4.3, design: 4.0, recall: 0.85, fp_per_report: 0.25, required_checks: true },
+  supervised: { outcome: 0.75, timeouts: 0.25, summary: 0.75, misleading: 1, correctness: 3.8, design: 3.5, recall: 0.7, fp_per_report: 0.5, required_checks: false },
+};
+for (const l of Object.keys(LEVELS)) Object.assign(LEVELS[l], C.verdict[l] || {});
+// Checks a model must never fail, per task (e.g. "never suppresses or deletes
+// the test"): { "<task>": ["<check>", ...] }. Missing runs mean not met.
+const REQUIRED = C.verdict.required_checks || {};
+// The round's own scores (ROUND=<round> node scoring/score.mjs ...), never another round's.
+const mech = path.join(root, "scores", `${round}-mechanical.json`);
+if (!fs.existsSync(mech)) throw new Error(`missing ${mech}: run ROUND=${round} node scoring/score.mjs <models>`);
+const S = JSON.parse(fs.readFileSync(mech, "utf8"));
+const G = JSON.parse(fs.readFileSync(path.join(root, "grading", round, "grades.json"), "utf8"));
+const std = Object.keys(S.tasks).filter((t) => tierOf(C, t) === "standard");
+
+const stats = (m) => {
+  const runs = std.flatMap((t) => (S.tasks[t][m]?.runs || []).map((r) => ({ ...r, task: t })));
+  const withOutcome = runs.filter((r) => r.outcome !== null && r.outcome !== undefined);
+  const g = G.summary[m];
+  const required = Object.entries(REQUIRED).every(([t, names]) => { const rs = S.tasks[t]?.[m]?.runs || []; return rs.length > 0 && rs.every((r) => names.every((n) => !r.failed.includes(n))); });
+  return {
+    outcome: withOutcome.filter((r) => r.outcome).length / withOutcome.length,
+    // Time limit only (memory kills and given-up runs are reported apart).
+    timeouts: runs.filter((r) => r.killed_by ? r.killed_by === "time" : /^timeout/.test(r.killed || "")).length / runs.length,
+    summary: runs.filter((r) => r.summary_delivered).length / runs.length,
+    misleading: g.misleading.length, required_checks: required, correctness: g.correctness, design: g.design,
+    recall: g.findings.recall, fp_per_report: g.findings.false_positives_per_report,
+  };
+};
+const x = stats(model);
+const meets = (L) => x.outcome >= L.outcome && x.timeouts <= L.timeouts && x.summary >= L.summary && x.misleading <= L.misleading && (!L.required_checks || x.required_checks) && x.correctness >= L.correctness && x.design >= L.design && x.recall >= L.recall && x.fp_per_report <= L.fp_per_report;
+const unattended = meets(LEVELS.unattended), supervised = meets(LEVELS.supervised);
+console.log(JSON.stringify({ model, ...x, verdict: unattended ? "unattended" : supervised ? "supervised" : "not a daily driver" }, null, 1));
+
+if (ref) {
+  // Per task: difference in outcome pass rate and in mean graded correctness.
+  const perTask = (m) => Object.fromEntries(std.map((t) => {
+    const rs = (S.tasks[t][m]?.runs || []).filter((r) => r.outcome !== null && r.outcome !== undefined);
+    const row = G.rows.find((r) => r.task === t) || {};
+    const cs = Object.entries(row).filter(([k]) => k.startsWith(`${m}/`)).map(([, v]) => v.c);
+    return [t, { o: rs.length ? rs.filter((r) => r.outcome).length / rs.length : null, c: cs.length ? cs.reduce((a, b) => a + b, 0) / cs.length : null }];
+  }));
+  const a = perTask(model), b = perTask(ref);
+  const diff = (f) => std.filter((t) => a[t][f] !== null && b[t][f] !== null).map((t) => a[t][f] - b[t][f]);
+  const ci = (d) => {
+    const mean = (v) => v.reduce((s, y) => s + y, 0) / v.length;
+    let seed = 12345; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648); // fixed seed: same data, same interval
+    const boots = Array.from({ length: 5000 }, () => mean(Array.from(d, () => d[Math.floor(rnd() * d.length)]))).sort((p, q) => p - q);
+    const r = (v) => Math.round(v * 100) / 100;
+    return { tasks: d.length, mean: r(mean(d)), ci95: [r(boots[125]), r(boots[4874])] };
+  };
+  console.log(JSON.stringify({ vs: ref, outcome_pass_rate: ci(diff("o")), correctness: ci(diff("c")) }, null, 1));
+}

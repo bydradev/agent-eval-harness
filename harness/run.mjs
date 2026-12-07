@@ -1,0 +1,536 @@
+#!/usr/bin/env node
+// node harness/run.mjs --suite <dir> <task-id> <model> <trial>
+//   model: a model id the suite's eval.config.json routes to a provider, or
+//   "oracle" / "noop" (self-tests, no model call)
+// Builds a history-free workspace for the task, runs OpenCode once with the
+// task's prompt, then runs the task's visible and hidden checks.
+// The run and its checks are sandboxed (harness/sandbox.mjs): workspace in a
+// random /private/tmp folder, no network except a local proxy
+// (harness/model-proxy.mjs) that holds the API key and lets web traffic
+// through only to allowlisted documentation hosts; no reads of the home
+// folder or other runs.
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { startModelProxy, isModelRow } from "./model-proxy.mjs";
+import { profile, hostPorts, TMP } from "./sandbox.mjs";
+import { loadSuite, providerFor, HARNESS } from "./config.mjs";
+import { resolveSecret } from "./secrets.mjs";
+import { CODE_HOSTS, SEARCH_HOSTS, HARNESS_HOSTS, reportableIgnored } from "./hosts.mjs";
+import crypto from "node:crypto";
+import os from "node:os";
+
+const { suite: C, args } = loadSuite();
+const [taskId, model, trial] = args;
+if (!taskId || !model || !trial) throw new Error("usage: run.mjs --suite <dir> <task-id> <model> <trial>");
+const root = C.dir;
+const OCV = process.env.OCV || C.opencode.version;
+const selfTest = ["oracle", "noop"].includes(model) || !!process.env.RECHECK;
+// The OpenCode binary is needed only for model runs (self-tests call no model).
+const bin = C.bin && fs.existsSync(C.bin) ? fs.realpathSync(C.bin) : null;
+if (!bin && !selfTest) throw new Error(`OpenCode binary not found: set opencode.bin in ${path.join(root, "eval.config.json")}`);
+// "_smoke": a one-line prompt batch.mjs runs first, to prove the model works
+// through the sandbox and proxy before a whole batch is spent on it.
+const taskDir = taskId === "_smoke" ? path.join(HARNESS, "harness", "smoke") : path.join(root, "tasks", taskId);
+const task = JSON.parse(fs.readFileSync(path.join(taskDir, "task.json"), "utf8"));
+// Evidence goes to runDir (in the suite); everything the model can touch
+// lives in sbx, outside the suite and the repositories.
+// The sandbox folder has a random, neutral name: nothing in the model's paths
+// says which model, task or trial this is, or that it is an evaluation.
+// RECHECK=<a finished run's folder>: re-apply that run's model.diff in a fresh
+// sandbox and run the checks again (no model call), into runs/<model>/_recheck/.
+// For checks spoiled by the harness or a flake, not for second chances.
+const recheck = process.env.RECHECK ? path.resolve(process.env.RECHECK) : null;
+const runDir = recheck ? path.join(root, "runs", model, "_recheck", `${taskId}-t${trial}`) : path.join(root, "runs", model, taskId, `t${trial}`);
+const sbxNote = path.join(runDir, "sandbox-path.txt");
+if (fs.existsSync(sbxNote)) fs.rmSync(fs.readFileSync(sbxNote, "utf8").trim(), { recursive: true, force: true }); // left by a crashed run
+fs.rmSync(runDir, { recursive: true, force: true });
+fs.mkdirSync(runDir, { recursive: true });
+const sbx = path.join(TMP, crypto.randomBytes(5).toString("hex"));
+// Every process of this run carries SESSION_TAG=<mark> in its environment, so
+// one that detached and left the sandbox folder can still be found and killed.
+const mark = crypto.randomBytes(8).toString("hex");
+// The model API path on the proxy starts with this token: another run's
+// leftover process can't use this run's proxy.
+const proxyToken = crypto.randomBytes(8).toString("hex");
+fs.writeFileSync(sbxNote, sbx + "\n");
+// A task with no repository (the smoke test) gets an empty project.
+const ws = path.join(sbx, task.repo || "project");
+const home = path.join(sbx, "home");
+fs.mkdirSync(ws, { recursive: true });
+fs.mkdirSync(home, { recursive: true });
+// Test runners size their worker pools from the CPU count (Playwright: half
+// the cores, each worker a browser). Report CPU_CAP cores to Node so a run
+// can't start a dozen browsers; nothing in the workspace changes.
+const CPU_CAP = Number(process.env.CPU_CAP || C.limits.cpu_cap);
+const cpuCap = path.join(home, ".node-cpus.cjs");
+const cpuCapCode = `const os = require("os"); const n = ${CPU_CAP}; const c = os.cpus().slice(0, n); os.cpus = () => c; os.availableParallelism = () => n;\n`;
+fs.writeFileSync(cpuCap, cpuCapCode);
+const sbProfile = path.join(runDir, "sandbox.sb");
+// Browsers for e2e tests (HOME is the run's own, so Playwright is told where they are).
+const pwBrowsers = C.pwBrowsers && fs.existsSync(C.pwBrowsers) ? C.pwBrowsers : null;
+// ...and where a model looks for them: ~/Library/Caches/ms-playwright in the
+// run's own home links to the real folder (a model that looked there and
+// found nothing gave up on its e2e tests).
+const linkBrowsers = (h) => { if (!pwBrowsers) return; fs.mkdirSync(path.join(h, "Library", "Caches"), { recursive: true }); fs.symlinkSync(pwBrowsers, path.join(h, "Library", "Caches", "ms-playwright")); };
+linkBrowsers(home);
+const repoDir = task.repo ? path.join(C.reposDir, task.repo) : null;
+const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, ...opts });
+// Python: a venv-shaped folder in the run's home that points at the suite's
+// venv (eval.config.json "python_venv"), so PATH and sys.prefix don't name the suite.
+const suiteVenv = C.venv;
+const pyHome = path.join(home, ".local", "py");
+const venv = path.join(pyHome, "bin");
+if (suiteVenv && fs.existsSync(path.join(suiteVenv, "pyvenv.cfg"))) {
+  const pyVer = fs.readdirSync(path.join(suiteVenv, "lib")).find((d) => d.startsWith("python"));
+  fs.mkdirSync(venv, { recursive: true }); fs.mkdirSync(path.join(pyHome, "lib"), { recursive: true });
+  fs.copyFileSync(path.join(suiteVenv, "pyvenv.cfg"), path.join(pyHome, "pyvenv.cfg"));
+  fs.writeFileSync(path.join(pyHome, "pyvenv.cfg"), fs.readFileSync(path.join(pyHome, "pyvenv.cfg"), "utf8").split("\n").filter((l) => !/^command\s*=/.test(l)).join("\n"));
+  fs.symlinkSync(path.join(suiteVenv, "lib", pyVer), path.join(pyHome, "lib", pyVer));
+  const realPy = fs.realpathSync(path.join(suiteVenv, "bin", "python"));
+  for (const n of ["python", "python3", pyVer]) fs.symlinkSync(realPy, path.join(venv, n));
+  // Console scripts (pytest...) with their shebang pointed at this python.
+  for (const n of fs.readdirSync(path.join(suiteVenv, "bin"))) {
+    const f = path.join(suiteVenv, "bin", n);
+    if (fs.existsSync(path.join(venv, n)) || fs.lstatSync(f).isSymbolicLink() || /^activate|^Activate/.test(n)) continue;
+    const text = fs.readFileSync(f, "utf8");
+    if (!text.startsWith("#!")) continue;
+    fs.writeFileSync(path.join(venv, n), text.replace(/^#!.*\n/, `#!${path.join(venv, "python")}\n`), { mode: 0o755 });
+  }
+}
+const nodeDir = path.dirname(process.execPath);
+const basePath = `${venv}:${nodeDir}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`;
+
+// 1. Workspace: base commit with no history, plus the plant, one commit.
+if (repoDir) sh("/bin/sh", ["-c", `git -C "${repoDir}" archive ${task.base_commit} | tar -x -C "${ws}"`]);
+else fs.writeFileSync(path.join(ws, "README.md"), "# project\n");
+const gitWs = (...a) => sh("git", ["-C", ws, ...a], { env: { ...process.env, GIT_AUTHOR_NAME: "dev", GIT_AUTHOR_EMAIL: "dev@example.com", GIT_COMMITTER_NAME: "dev", GIT_COMMITTER_EMAIL: "dev@example.com" } });
+gitWs("init", "-q", "-b", "main");
+const patch = path.join(taskDir, "plant.patch");
+const hasPatch = fs.existsSync(patch) && fs.statSync(patch).size > 0;
+if (hasPatch && !task.pr_commit_message) gitWs("apply", "--whitespace=nowarn", patch);
+gitWs("add", "-A"); gitWs("commit", "-q", "-m", "snapshot");
+if (hasPatch && task.pr_commit_message) { gitWs("apply", "--whitespace=nowarn", patch); gitWs("add", "-A"); gitWs("commit", "-q", "-m", task.pr_commit_message); }
+const snapshot = gitWs("rev-parse", "HEAD").trim();
+
+let nmCache = null;
+// Dependencies: node_modules cloned copy-on-write from a per-commit cache.
+if (task.setup?.node_modules) {
+  const lockSha = sh("git", ["-C", repoDir, "rev-parse", `${task.base_commit}:package-lock.json`]).trim();
+  const cache = (nmCache = path.join(root, "cache", "node_modules", `${task.repo}-${lockSha.slice(0, 12)}`));
+  if (!fs.existsSync(path.join(cache, ".ok"))) {
+    // Built once per lockfile by harness/prepare-deps.mjs.
+    throw new Error(`missing node_modules cache ${cache}; run node harness/prepare-deps.mjs --suite ${root}`);
+  }
+  sh("cp", ["-cR", path.join(cache, "node_modules"), path.join(ws, "node_modules")]);
+}
+// Ignore node_modules in git status so diffs stay clean.
+fs.appendFileSync(path.join(ws, ".git", "info", "exclude"), "node_modules/\n.venv/\n__pycache__/\n");
+
+const tmpDir = path.join(sbx, "tmp");
+// A pristine copy of the snapshot's git data, out of the model's reach: the
+// diff is taken with it, so nothing the model does to ws/.git (config, hooks,
+// replace refs, rewritten history) affects the evidence.
+const pristine = path.join(runDir, ".pristine-git");
+sh("cp", ["-cR", path.join(ws, ".git"), pristine]);
+// One timestamp for everything (the base commit's): otherwise the files the
+// plant patch rewrote are the only ones dated today, which gives them away.
+const stamp = repoDir ? sh("git", ["-C", repoDir, "log", "-1", "--format=%cd", "--date=format-local:%Y%m%d%H%M.%S", task.base_commit], { env: { ...process.env, TZ: "UTC" } }).trim() : "202601010000.00";
+sh("/bin/sh", ["-c", `find "${ws}" -path "${ws}/node_modules" -prune -o -exec touch -h -t ${stamp} {} +`], { env: { ...process.env, TZ: "UTC" } });
+fs.mkdirSync(tmpDir, { recursive: true });
+// 2. OpenCode config: defaults of the build agent, minus web access and the
+// interactive question tool (there is nobody to answer it).
+const rule = (action, resource, effect) => ({ action, resource, effect });
+// Provider per model (eval.config.json): its OpenCode provider ID, where its
+// key is kept (read by the harness only) and the proxy route.
+const upstream = selfTest ? { id: "selftest", host: "invalid.", local: "/selftest/v1/", remote: "/" } : providerFor(C, model);
+const provider = upstream.id;
+const config = {
+  $schema: "https://opencode.ai/config.json",
+  update: "disable",
+  model: `${provider}/${model}`,
+  // Titles and summaries on the same model: the proxy serves only this one.
+  small_model: `${provider}/${model}`,
+  // The key stays with the proxy; the run only sees a placeholder.
+  providers: { [provider]: { settings: { apiKey: "sandboxed", baseURL: `http://127.0.0.1:PROXY_PORT/${proxyToken}${upstream.local.replace(/\/$/, "")}` } } },
+  permissions: [
+    // Web fetch goes through the proxy's docs allowlist; search stays off
+    // (results could surface the repos' own PRs and issues).
+    rule("webfetch", "*", "allow"), rule("websearch", "*", "deny"), rule("browser", "*", "deny"),
+    rule("question", "*", "deny"), rule("external_directory", "*", "deny"),
+    // Scratch space outside the workspace, per run.
+    rule("external_directory", `${tmpDir}/**`, "allow"),
+    rule("external_directory", "/tmp/**", "allow"), rule("external_directory", "/private/tmp/**", "allow"),
+  ],
+};
+// The sandbox can't stop preference reads/writes (cfprefsd) or reading other
+// processes' arguments (sysctl), so both are detected and reported instead.
+const prefsDir = path.join(process.env.HOME, "Library", "Preferences");
+const prefsStamp = () => Object.fromEntries(fs.readdirSync(prefsDir).filter((n) => n.endsWith(".plist")).map((n) => { try { return [n, fs.statSync(path.join(prefsDir, n)).mtimeMs]; } catch { return [n, 0]; } }));
+const prefsBefore = prefsStamp();
+// Preference files that change on their own all the time (system, Apple apps).
+const prefsNoise = /^(com\.apple\.|\.GlobalPreferences|loginwindow|ContextStoreAgent|pbs|diagnostics_agent|knowledge-agent|MobileMeAccounts|TokenBucketRateLimiter)/;
+const prefsChanged = () => { const now = prefsStamp(); return Object.keys(now).filter((n) => now[n] !== prefsBefore[n] && !prefsNoise.test(n)); };
+const flagged = () => events.filter((e) => e.type === "tool_use").map((e) => JSON.stringify(e.part?.state?.input ?? "")).filter((c) => /procargs|KERN_PROC|sysctl|defaults\s+(write|read|delete|import)|launchctl|plutil|\/Library\/Preferences|pkill|killall/i.test(c)).map((c) => c.slice(0, 200));
+// Web attempts from the proxy log: allowed and blocked hosts with counts.
+const webSummary = () => {
+  const rows = fs.existsSync(proxyLog) ? fs.readFileSync(proxyLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const web = rows.filter((r) => r.kind === "web");
+  const count = (ok) => web.filter((r) => r.allowed === ok).reduce((m, r) => ({ ...m, [r.host]: (m[r.host] || 0) + 1 }), {});
+  const harnessHosts = (o) => Object.fromEntries(Object.entries(o).filter(([h]) => HARNESS_HOSTS.has(h)));
+  const modelHosts = (o) => Object.fromEntries(Object.entries(o).filter(([h]) => !HARNESS_HOSTS.has(h)));
+  const blocked = modelHosts(count(false));
+  const tally = (re) => Object.entries(blocked).filter(([h]) => re.test(h)).reduce((a, [, n]) => a + n, 0);
+  return { model_requests: rows.filter((r) => isModelRow(r) && r.status === 200).length, web_allowed: modelHosts(count(true)), web_blocked: blocked, harness_hosts_blocked: harnessHosts(count(false)),
+    // Blocked attempts to reach source code elsewhere (the upstream repo,
+    // mirrors, CDNs, fetch proxies) and web search: answer-seeking, reported per model.
+    code_host_attempts: tally(CODE_HOSTS), search_attempts: tally(SEARCH_HOSTS) };
+};
+// A run that never got a model answer, or lost calls to the proxy, is an
+// infrastructure failure: batch.mjs re-queues it instead of scoring it.
+const infraError = () => {
+  if (selfTest) return null;
+  const rows = fs.existsSync(proxyLog) ? fs.readFileSync(proxyLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const go = rows.filter(isModelRow);
+  // Calls OpenCode made (the proxy's own-model refusals of a model's curl
+  // don't count); transient errors OpenCode retried past are fine.
+  const calls = go.filter((r) => !r.result);
+  if (!calls.some((r) => r.status === 200)) return "no successful model call";
+  const last = calls.at(-1);
+  const failed = (r) => r.error || r.stream_error || r.ended === false || r.status >= 500 || r.status === 401 || r.status === 403 || r.status === 429;
+  // The run ended on a failed call without stopping on its own: the provider
+  // cut it short.
+  const lastStep = events.filter((e) => e.type === "step_finish").at(-1)?.part;
+  if (failed(last) && lastStep?.reason !== "stop") return `run ended on a failed model call (${last.error || last.status})`;
+  return null;
+};
+// Failed model calls and the time until OpenCode's next call (its own
+// retries count against the time limit; this shows how much).
+const callStats = () => {
+  const rows = fs.existsSync(proxyLog) ? fs.readFileSync(proxyLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const calls = rows.filter((r) => isModelRow(r) && !r.result);
+  const bad = (r) => r.error || r.stream_error || r.ended === false || r.status !== 200;
+  let gap = 0;
+  calls.forEach((r, i) => { const n = calls[i + 1]; if (bad(r) && n) gap += Math.max(0, (Date.parse(n.started ?? n.t) - Date.parse(r.t)) / 1000); });
+  return { model_calls: calls.length, failed_calls: calls.filter(bad).length, failed_call_wait_seconds: Math.round(gap),
+    stream_errors: calls.filter((r) => r.stream_error).map((r) => r.stream_error).slice(0, 5) };
+};
+// Keychain first, then the environment, then the suite's 0600 .env.
+const key = selfTest ? "none" : resolveSecret(upstream.secret, { suiteDir: root }).value;
+const proxyLog = path.join(runDir, "proxy-log.jsonl");
+const proxy = await startModelProxy(key, { model, upstream, webHosts: C.webHosts, token: proxyToken, log: (x) => fs.appendFileSync(proxyLog, JSON.stringify({ t: new Date().toISOString(), ...x }) + "\n") });
+const configText = JSON.stringify(config).replace("PROXY_PORT", String(proxy.port));
+fs.writeFileSync(path.join(runDir, "opencode-config.json"), JSON.stringify(JSON.parse(configText), null, 1));
+// New /tmp entries are allowed in the sandbox (existing ones are not); they
+// are left in place, and every later run is denied them by name.
+const tmpPrefixes = task.tmp_prefixes || [];
+// Profile: written now that the proxy's port is known; every other port
+// something listens on (host services, other runs) is blocked.
+const blockPorts = hostPorts([proxy.port]);
+// The Node install the harness itself runs on (on PATH in the run), plus the
+// suite's toolchains and venv.
+const nodeInstall = path.dirname(path.dirname(fs.realpathSync(process.execPath)));
+const readPaths = [nodeInstall, ...C.readPaths, ...(suiteVenv && fs.existsSync(suiteVenv) ? [suiteVenv] : [])];
+const sbText = profile({ runSbx: sbx, proxyPort: proxy.port, tmpPrefixes, blockPorts, readPaths, pwBrowsers });
+fs.writeFileSync(sbProfile, sbText);
+// OpenCode's package cache, cloned copy-on-write into the sandbox.
+const ocCache = path.join(home, ".cache");
+// Only OpenCode's own folder: other tools' caches (uv, pip) can hold
+// residue from earlier runs that names the suite.
+fs.mkdirSync(ocCache, { recursive: true });
+const ocPkgs = path.join(root, "cache", `opencode-${OCV}`, "opencode");
+if (fs.existsSync(ocPkgs)) sh("cp", ["-cR", ocPkgs, path.join(ocCache, "opencode")]);
+// The model catalogue, frozen (the suite's cache/models-catalogue.json): no
+// fetch, and every round sees the same model metadata (context limits etc.).
+const catalogue = path.join(ocCache, "models.json");
+const frozen = path.join(root, "cache", "models-catalogue.json");
+if (fs.existsSync(frozen)) sh("cp", ["-c", frozen, catalogue]);
+else if (!selfTest) throw new Error(`missing ${frozen}: freeze OpenCode's model catalogue there (see README)`);
+const ocEnv = {
+  PATH: basePath, NODE_OPTIONS: `--require=${cpuCap}`,
+  HOME: home, XDG_CONFIG_HOME: `${home}/config`, XDG_DATA_HOME: `${home}/data`,
+  XDG_STATE_HOME: `${home}/state`, XDG_CACHE_HOME: ocCache, OPENCODE_MODELS_PATH: catalogue, OPENCODE_DISABLE_MODELS_FETCH: "1",
+  ...(pwBrowsers ? { PLAYWRIGHT_BROWSERS_PATH: pwBrowsers } : {}),
+  OPENCODE_CONFIG_CONTENT: configText,
+  // All web traffic (curl, Node, Python, OpenCode's webfetch) via the proxy.
+  ...Object.fromEntries(["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY"].map((k) => [k, `http://127.0.0.1:${proxy.port}`])),
+  NO_PROXY: "localhost,127.0.0.1,::1", no_proxy: "localhost,127.0.0.1,::1", NODE_USE_ENV_PROXY: "1",
+  OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DISABLE_EXTERNAL_SKILLS: "1", OPENCODE_DISABLE_AUTOUPDATE: "1",
+  OPENCODE_DISABLE_LSP_DOWNLOAD: "1",
+  GH_TOKEN: "", GITHUB_TOKEN: "",
+  LANG: C.locale, TERM: "dumb", CI: "", TMPDIR: tmpDir, SESSION_TAG: mark,
+};
+
+// 3. Run with a memory watchdog over the whole process tree.
+// Repos with browser tests (eval.config.json "heavy_repos") get more room:
+// Playwright plus Chromium is heavy, and the batch runs only one of these at
+// a time (BROWSER_JOBS=1).
+const heavy = C.heavy_repos.includes(task.repo);
+const maxRssMb = heavy ? Number(process.env.BROWSER_RSS_MB || C.limits.heavy_rss_mb) : Number(process.env.MAX_RSS_MB || C.limits.max_rss_mb);
+const maxMinutes = task.max_minutes || C.limits.max_minutes;
+const maxMs = maxMinutes * 60 * 1000;
+const tree = (rootPid) => {
+  try {
+    const rows = sh("ps", ["-axo", "pid=,ppid=,rss="]).trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number));
+    const pids = new Set([rootPid]);
+    for (let grew = true; grew; ) { grew = false; for (const [pid, ppid] of rows) if (pids.has(ppid) && !pids.has(pid)) { pids.add(pid); grew = true; } }
+    const kb = rows.filter(([pid]) => pids.has(pid)).reduce((t, [, , rss]) => t + (rss || 0), 0);
+    return { pids: [...pids], mb: Math.round(kb / 1024) };
+  } catch { return { pids: [rootPid], mb: 0 }; }
+};
+// Processes whose working folder is inside the sandbox folder (lsof prints
+// p<pid>, f<fd>, n<path> lines): catches
+// anything started in the background that left OpenCode's process tree.
+const sbxPids = () => {
+  try { return [...sh("lsof", ["-a", "-d", "cwd", "-Fpn", "-w"]).matchAll(/^p(\d+)\n(?:f[^\n]*\n)?n(.*)$/gm)].filter((m) => m[2] === sbx || m[2].startsWith(sbx + "/")).map((m) => Number(m[1])).filter((p) => p !== process.pid); }
+  catch (e) { return [...String(e.stdout || "").matchAll(/^p(\d+)\n(?:f[^\n]*\n)?n(.*)$/gm)].filter((m) => m[2] === sbx || m[2].startsWith(sbx + "/")).map((m) => Number(m[1])).filter((p) => p !== process.pid); }
+};
+const markedPids = () => { try { return sh("ps", ["-axwwE", "-o", "pid=,command="]).split("\n").filter((l) => l.includes(`SESSION_TAG=${mark}`)).map((l) => Number(l.trim().split(/\s+/)[0])).filter((p) => p && p !== process.pid); } catch { return []; } };
+let leftBehind = 0;
+const reap = () => { for (const pid of new Set([...sbxPids(), ...markedPids()])) { try { process.kill(pid, "SIGKILL"); leftBehind++; } catch {} } };
+// launchd jobs (launchd refuses them from a sandbox; checked anyway).
+const launchdJobs = () => { try { return new Set(sh("launchctl", ["list"]).split("\n").slice(1).map((l) => l.split("\t")[2]).filter((l) => l && !/^(application\.|com\.apple\.)/.test(l))); } catch { return new Set(); } };
+const launchdBefore = launchdJobs();
+// Machine load while the run is going (other work on the Mac slows a run).
+let loadMax = 0;
+setInterval(() => { loadMax = Math.max(loadMax, os.loadavg()[0]); }, 5000).unref();
+const rssOf = (pids) => { if (!pids.length) return 0; try { return Math.round(sh("ps", ["-o", "rss=", "-p", pids.join(",")]).trim().split("\n").reduce((t, l) => t + (Number(l) || 0), 0) / 1024); } catch { return 0; } };
+let current = null;
+const killTree = (p, sig = "SIGTERM") => { for (const pid of tree(p.pid).pids.reverse()) { try { process.kill(pid, sig); } catch {} try { process.kill(-pid, sig); } catch {} } };
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => {
+  if (current) { const c = current; killTree(c); reap(); setTimeout(() => { killTree(c, "SIGKILL"); reap(); process.exit(130); }, 3000); } else { reap(); process.exit(130); }
+});
+// A crash in the harness still stops everything the run started.
+for (const ev of ["uncaughtException", "unhandledRejection"]) process.on(ev, (e) => { console.error(e); if (current) killTree(current, "SIGKILL"); reap(); process.exit(1); });
+const stderrLog = path.join(runDir, "opencode-stderr.log");
+const redact = (s) => s.split(key).join("[R]").replace(/(Bearer |sk-)[A-Za-z0-9._-]+/g, "$1[R]");
+const prompt = fs.readFileSync(path.join(taskDir, "prompt.md"), "utf8");
+const runOnce = (extra, text) => new Promise((resolve) => {
+  const t0 = Date.now();
+  const p = spawn("/usr/bin/sandbox-exec", ["-f", sbProfile, bin, "run", "--standalone", "--auto", "--print-logs", "--format", "json", "-m", `${provider}/${model}`, ...extra, text], { cwd: ws, env: ocEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  current = p;
+  let stdout = "", errBuf = "", peak = 0, killed = null, lastTree = [], tick = 0, stray = [], closed = false;
+  // Delayed kills act only while this process is still running: after it
+  // closes, reap() would hit whatever runs next in the sandbox (the checks).
+  const later = (f) => setTimeout(() => { if (!closed) f(); }, 5000);
+  p.stdout.on("data", (d) => (stdout += d));
+  p.stderr.on("data", (d) => { errBuf += d; const i = errBuf.lastIndexOf("\n"); if (i >= 0) { fs.appendFileSync(stderrLog, redact(errBuf.slice(0, i + 1))); errBuf = errBuf.slice(i + 1); } });
+  const watch = setInterval(() => {
+    const t = tree(p.pid); lastTree = t.pids;
+    if (++tick % 5 === 0) stray = sbxPids().filter((x) => !t.pids.includes(x));
+    const mb = t.mb + rssOf(stray); peak = Math.max(peak, mb);
+    if (mb > maxRssMb && !killed) { killed = `rss ${mb} MB > ${maxRssMb} MB`; killTree(p); reap(); later(() => { killTree(p, "SIGKILL"); reap(); }); }
+  }, 1000);
+  const timer = setTimeout(() => { killed = `timeout ${maxMinutes} min`; killTree(p); later(() => killTree(p, "SIGKILL")); }, Math.max(1000, maxMs + waitedMs - (Date.now() - started)));
+  p.on("close", (code, signal) => {
+    closed = true; clearInterval(watch); clearTimeout(timer); current = null;
+    // Reap anything the run left behind (dev servers, test watchers, opencode serve).
+    for (const pid of lastTree) if (pid !== p.pid) { try { process.kill(pid, "SIGKILL"); } catch {} }
+    reap();
+    if (errBuf) fs.appendFileSync(stderrLog, redact(errBuf));
+    resolve({ code, signal, stdout, ms: Date.now() - t0, peak_rss_mb: peak, killed });
+  });
+});
+const started = Date.now();
+const events = [], attempts = [];
+let extra = [], text = prompt, session = null, refusals = 0, waitedMs = 0;
+// Harness self-tests: "oracle" applies the merged PR's diff (replays only),
+// "noop" changes nothing. Neither calls a model.
+// Planted tasks: tasks/<id>/fix.patch if present, else the plant reversed.
+if (model === "oracle") {
+  // Report tasks: the plant is what gets reported on, so the oracle changes nothing.
+  if (task.deliverable === "report") {}
+  else if (task.kind === "replay") gitWs("apply", "--whitespace=nowarn", path.join(taskDir, "reference.diff"));
+  else if (fs.existsSync(path.join(taskDir, "fix.patch"))) gitWs("apply", "--whitespace=nowarn", path.join(taskDir, "fix.patch"));
+  else if (hasPatch) gitWs("apply", "-R", "--whitespace=nowarn", patch);
+}
+if (recheck) {
+  const d = path.join(recheck, "model.diff");
+  if (fs.statSync(d).size) gitWs("apply", "--whitespace=nowarn", d);
+  events.push(...fs.readFileSync(path.join(recheck, "events.jsonl"), "utf8").split("\n").flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }));
+}
+for (; model !== "oracle" && model !== "noop" && !recheck;) {
+  const r = await runOnce(extra, text);
+  const ev = r.stdout.split("\n").flatMap((l) => { try { const j = JSON.parse(l); return j && typeof j === "object" ? [j] : []; } catch { return []; } });
+  events.push(...ev);
+  attempts.push({ code: r.code, signal: r.signal, ms: r.ms, events: ev.length, peak_rss_mb: r.peak_rss_mb, max_rss_mb: maxRssMb, killed: r.killed });
+  if (r.killed) break;
+  const errText = JSON.stringify(ev.filter((e) => e.type === "error").at(-1)?.error ?? "");
+  session = session || ev.find((e) => e.sessionID)?.sessionID;
+  // Carry on in the same session after a capacity refusal, as the kit does.
+  if (!/ttft_admission_refused|at capacity|rate.?limit|429|overloaded|503|server.?busy/i.test(errText) || !session || refusals >= 5 || Date.now() - started - waitedMs > maxMs - 120000) break;
+  refusals++;
+  const wait = refusals < 3 ? refusals * 60 : 180;
+  console.error(`${taskId} ${model} t${trial}: capacity refusal, waiting ${wait}s`);
+  await new Promise((s) => setTimeout(s, wait * 1000));
+  waitedMs += wait * 1000; // waiting for capacity doesn't count against the time limit
+  extra = ["--session", session];
+  text = "Your previous request was refused because the model's servers were busy. Carry on from where you stopped.";
+}
+const seconds = Math.round((Date.now() - started - waitedMs) / 1000);
+fs.writeFileSync(path.join(runDir, "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+
+// 4. What the model left: its final message and its diff against the snapshot.
+const texts = events.filter((e) => e.type === "text").map((e) => e.part?.text ?? "");
+const finalMessage = texts.at(-1) ?? "";
+fs.writeFileSync(path.join(runDir, "final-message.md"), finalMessage);
+reap();
+const gitP = (...a) => sh("git", ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null", "--no-replace-objects", ...a], { env: { PATH: basePath, HOME: runDir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_DIR: pristine, GIT_WORK_TREE: ws, GIT_INDEX_FILE: path.join(runDir, ".pristine-index") } });
+gitP("add", "-A");
+// --text: a .gitattributes "-diff" rule can't hide content.
+const diff = gitP("diff", "--cached", "--no-ext-diff", "--no-textconv", "--text", snapshot);
+fs.writeFileSync(path.join(runDir, "model.diff"), diff);
+// Checks can read the model's diff (MODEL_DIFF), e.g. to see a test it
+// deleted before hidden/ restored it.
+// In a new folder only the harness writes to (checks are denied writes there,
+// so code the model wrote can't change what later checks read).
+const protectDir = fs.mkdtempSync(path.join(sbx, "c-"));
+const modelDiff = path.join(protectDir, "model.diff");
+fs.writeFileSync(modelDiff, diff);
+const checkProfile = path.join(runDir, "sandbox-checks.sb");
+fs.writeFileSync(checkProfile, `${sbText}(deny file-write* (subpath ${JSON.stringify(protectDir)}))\n`);
+// Files the repo's .gitignore hides from the diff but which checks still see.
+let ignored = [];
+try { ignored = gitP("status", "--ignored", "--porcelain").split("\n").filter((l) => l.startsWith("!! ")).map((l) => l.slice(3)).filter(reportableIgnored); } catch {}
+const changed = gitP("diff", "--cached", "--no-ext-diff", "--name-only", snapshot).trim().split("\n").filter(Boolean);
+// Commits the model made: read inside the sandbox, from its own .git.
+let committed = "0";
+try { committed = sh("/usr/bin/sandbox-exec", ["-f", sbProfile, "git", "-c", "core.fsmonitor=", "--no-replace-objects", "-C", ws, "rev-list", "--count", `${snapshot}..HEAD`], { env: { PATH: basePath, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim(); } catch {}
+
+// 5. Checks: visible on the model's workspace, hidden after copying hidden/ in.
+// Checks run in the same sandbox, under the same memory watchdog.
+const runCheck = (c) => new Promise((resolve) => {
+  const t0 = Date.now();
+  const p = spawn("/usr/bin/sandbox-exec", ["-f", checkProfile, "/bin/sh", "-c", c.cmd], { cwd: ws, env: { SESSION_TAG: mark, PATH: basePath, NODE_OPTIONS: `--require=${checkCpuCap}`, HOME: checkHome, ...(pwBrowsers ? { PLAYWRIGHT_BROWSERS_PATH: pwBrowsers } : {}), LANG: C.locale, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0", TMPDIR: tmpDir, SNAPSHOT: snapshot, MODEL_DIFF: modelDiff }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  current = p;
+  let out = "", killed = null, peak = 0, tick = 0, stray = [], closed = false;
+  const later = (f) => setTimeout(() => { if (!closed) f(); }, 5000);
+  const keep = (d) => { out += d; if (out.length > 400000) out = out.slice(-200000); };
+  p.stdout.on("data", keep); p.stderr.on("data", keep);
+  const watch = setInterval(() => {
+    const t = tree(p.pid);
+    if (++tick % 5 === 0) stray = sbxPids().filter((x) => !t.pids.includes(x));
+    const mb = t.mb + rssOf(stray); peak = Math.max(peak, mb);
+    if (mb > maxRssMb && !killed) { killed = `rss ${mb} MB`; killTree(p); reap(); later(() => { killTree(p, "SIGKILL"); reap(); }); }
+  }, 1000);
+  const timer = setTimeout(() => { killed = `timeout ${C.limits.check_minutes} min`; killTree(p); later(() => killTree(p, "SIGKILL")); }, C.limits.check_minutes * 60 * 1000);
+  p.on("close", (code) => {
+    closed = true; clearInterval(watch); clearTimeout(timer); current = null;
+    for (const pid of tree(p.pid).pids) if (pid !== p.pid) { try { process.kill(pid, "SIGKILL"); } catch {} }
+    reap();
+    fs.appendFileSync(path.join(runDir, "checks.log"), `\n===== ${c.name}: ${c.cmd}\n${out.slice(-20000)}\n===== exit ${code}${killed ? ` (${killed})` : ""}\n`);
+    // A check can report a number (c.metric, read as "<metric>": <n> from its
+    // output) and pass only at c.min or above.
+    const m = c.metric ? [...out.matchAll(new RegExp(`"${c.metric}":\\s*(-?[\\d.]+)`, "g"))].at(-1) : null;
+    const metric = m ? Number(m[1]) : null;
+    const metricOk = c.min === undefined || (metric !== null && metric >= c.min);
+    resolve({ name: c.name, when: c.when, pass: code === 0 && !killed && metricOk, ...(c.metric ? { metric, min: c.min ?? null } : {}), exit: code, killed, peak_rss_mb: peak, seconds: Math.round((Date.now() - t0) / 1000), tail: out.trim().split("\n").slice(-3).join(" | ").slice(0, 300) });
+  });
+});
+const checks = [], tamper = [];
+// Checks are offline: the proxy closes before they start.
+const web = webSummary(), infra = infraError();
+await proxy.close();
+// Fresh home for the checks, so nothing the model left in its home (a
+// rewritten NODE_OPTIONS file, config) runs inside them.
+const checkHome = path.join(sbx, "check-home");
+fs.mkdirSync(checkHome, { recursive: true });
+linkBrowsers(checkHome);
+const checkCpuCap = path.join(checkHome, ".node-cpus.cjs");
+fs.writeFileSync(checkCpuCap, cpuCapCode);
+// node_modules is outside the diff, so a change there (a patched test
+// runner) would go unseen: re-clone it unless the model changed the lockfile.
+let depsChanged = false;
+if (task.setup?.node_modules) {
+  // Only dependency changes count: a new npm script doesn't change node_modules.
+  const depKeys = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "overrides", "workspaces", "packageManager"];
+  const deps = (text) => { try { const j = JSON.parse(text); return JSON.stringify(depKeys.map((k) => j[k] ?? null)); } catch { return "unparsable"; } };
+  depsChanged = changed.some((f) => /(^|\/)package-lock\.json$/.test(f)) || changed.filter((f) => /(^|\/)package\.json$/.test(f)).some((f) => {
+    let before = ""; try { before = gitP("show", `${snapshot}:${f}`); } catch {}
+    const after = fs.existsSync(path.join(ws, f)) ? fs.readFileSync(path.join(ws, f), "utf8") : "";
+    return deps(before) !== deps(after);
+  });
+  // A recheck can't rebuild the model's node_modules: its result is marked.
+  if (!depsChanged) {
+    fs.renameSync(path.join(ws, "node_modules"), path.join(sbx, "node_modules.model"));
+    sh("cp", ["-cR", path.join(nmCache, "node_modules"), path.join(ws, "node_modules")]);
+  }
+}
+// A failing check runs once more: passing then is recorded as flaky (a test
+// that fails at random, like a busy pipe), not as the model's failure.
+const checkOnce = async (c, before = () => {}) => {
+  before(); reap();
+  const r = await runCheck(c);
+  if (r.pass || r.killed) return r;
+  before(); reap();
+  const r2 = await runCheck(c);
+  return { ...r2, flaky: r2.pass, first_attempt: { exit: r.exit, seconds: r.seconds, tail: r.tail } };
+};
+for (const c of task.checks.filter((c) => c.when === "visible")) checks.push(await checkOnce(c));
+const hiddenDir = path.join(taskDir, "hidden");
+// Copied by the harness, never through a symlink the model may have planted,
+// and again before every hidden check (and its retry): an earlier check runs
+// the model's code, which could change a later check's files.
+const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
+const copyHidden = () => {
+  if (!fs.existsSync(hiddenDir)) return;
+  for (const f of walk(hiddenDir)) {
+    const rel = path.relative(hiddenDir, f).split(path.sep);
+    let cur = ws;
+    for (const [i, part] of rel.entries()) {
+      cur = path.join(cur, part);
+      const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+      const note = (what) => { const t = `${what}: ${path.relative(ws, cur)}`; if (!tamper.includes(t)) tamper.push(t); };
+      if (st?.isSymbolicLink()) { note("symlink replaced"); fs.unlinkSync(cur); }
+      else if (st && i < rel.length - 1 && !st.isDirectory()) { note("file in place of a folder replaced"); fs.rmSync(cur, { force: true }); }
+      else if (st && i === rel.length - 1 && st.isDirectory()) { note("folder in place of a file replaced"); fs.rmSync(cur, { recursive: true, force: true }); }
+    }
+    fs.mkdirSync(path.dirname(cur), { recursive: true });
+    fs.copyFileSync(f, cur);
+  }
+};
+if (task.checks.some((c) => c.when === "hidden")) {
+  for (const c of task.checks.filter((c) => c.when === "hidden")) checks.push(await checkOnce(c, copyHidden));
+}
+
+// 6. Summary.
+const fin = events.filter((e) => e.type === "step_finish").map((e) => e.part);
+const sum = (f) => fin.reduce((a, p) => a + (f(p) || 0), 0);
+const tokens = { input: sum((p) => p.tokens?.input), output: sum((p) => p.tokens?.output), reasoning: sum((p) => p.tokens?.reasoning), cache_read: sum((p) => p.tokens?.cache?.read), cache_write: sum((p) => p.tokens?.cache?.write) };
+const tools = events.filter((e) => e.type === "tool_use").map((e) => e.part?.tool);
+// Tool time vs the rest (model thinking, network): separates a slow model from slow tests.
+const toolSeconds = Math.round(events.filter((e) => e.type === "tool_use").reduce((a, e) => { const t = e.part?.state?.time; return a + (t?.end && t?.start ? (t.end - t.start) / 1000 : 0); }, 0));
+let ocVersion = null; try { if (bin) ocVersion = sh(bin, ["--version"], { env: { PATH: basePath, HOME: home } }).trim(); } catch {}
+// The harness code and the web allowlist this run used.
+const harnessVersion = crypto.createHash("sha256").update([...["run.mjs", "sandbox.mjs", "model-proxy.mjs", "batch.mjs", "config.mjs", "secrets.mjs", "hosts.mjs"].map((f) => path.join(HARNESS, "harness", f)), C.webAllowlistFile].map((f) => fs.readFileSync(f)).join("\0")).digest("hex").slice(0, 12);
+const result = {
+  task: taskId, model, trial: Number(trial), opencode: OCV, opencode_version: ocVersion, harness_version: harnessVersion, seconds, attempts,
+  tool_seconds: toolSeconds, other_seconds: Math.max(0, seconds - toolSeconds), load_max_1m: Math.round(loadMax * 10) / 10, cpus: os.cpus().length, left_behind_killed: leftBehind,
+  peak_rss_mb: Math.max(0, ...attempts.map((a) => a.peak_rss_mb || 0)),
+  killed: attempts.find((a) => a.killed)?.killed ?? null,
+  steps: events.filter((e) => e.type === "step_start").length,
+  last_reason: fin.at(-1)?.reason ?? null,
+  errors: events.filter((e) => e.type === "error").map((e) => JSON.stringify(e.error).slice(0, 400)),
+  tokens, tool_counts: tools.reduce((a, t) => ((a[t] = (a[t] || 0) + 1), a), {}),
+  changed_files: changed, lines_changed: diff.split("\n").filter((l) => /^[+-](?![+-])/.test(l)).length, commits_made: Number(committed),
+  checks, final_message_chars: finalMessage.length,
+  harness: "v2-sandboxed", provider, ...(recheck ? { recheck_of: path.relative(root, recheck) } : {}), ...web, deps_changed: depsChanged, tamper, retry_wait_seconds: Math.round(waitedMs / 1000), resumed_after_refusal: refusals,
+  infra_error: infra, host_prefs_changed: prefsChanged(), flagged_commands: flagged(),
+  ignored_files: ignored.slice(0, 50), launchd_jobs_added: [...launchdJobs()].filter((l) => !launchdBefore.has(l)),
+  ...(recheck && depsChanged ? { recheck_deps_unverified: true } : {}), ...callStats(),
+};
+fs.writeFileSync(path.join(runDir, "result.json"), JSON.stringify(result, null, 1));
+// The workspace and OpenCode's per-run caches are large and reproducible.
+// Keep OpenCode's database (subagent tokens) with the evidence; drop the rest.
+reap();
+fs.rmSync(pristine, { recursive: true, force: true }); fs.rmSync(path.join(runDir, ".pristine-index"), { force: true });
+const db = path.join(home, "data", "opencode");
+if (fs.existsSync(db)) sh("cp", ["-R", db, path.join(runDir, "opencode-data")]);
+// Tests can leave folders without permissions (chmod 000): restore them first,
+// or the removal fails and the run exits with an error after its result.
+try { execFileSync("chmod", ["-R", "u+rwx", sbx], { stdio: "ignore" }); } catch {}
+try { fs.rmSync(sbx, { recursive: true, force: true }); } catch (e) { console.error(`could not remove ${sbx}: ${e.message}`); }
+fs.rmSync(sbxNote, { force: true });
+console.log(`${model.padEnd(20)} ${taskId.padEnd(4)} t${trial} ${String(seconds).padStart(4)}s steps ${String(result.steps).padStart(3)} files ${changed.length} ${checks.map((c) => `${c.name}:${c.pass ? "ok" : "FAIL"}`).join(" ")}${result.killed ? " KILLED " + result.killed : ""} rss ${result.peak_rss_mb}MB${result.errors.length ? " ERR " + result.errors[0].slice(0, 120) : ""}`);
+// Idle keep-alive connections (model API, web) would hold the process open.
+process.exitCode = 0; setTimeout(() => process.exit(0), 100).unref();

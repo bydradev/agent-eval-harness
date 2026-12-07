@@ -99,3 +99,11 @@ DerivedData/
 .playwright-cli/
 .playwright-mcp/
 # <<< gh-repo-bootstrapper managed block
+
+# Example suite: built and generated locally (examples/make-example-repo.sh, self-tests).
+examples/suite/repos/
+examples/suite/runs/
+examples/suite/scores/
+examples/suite/grading/
+examples/suite/private/
+examples/suite/cache/

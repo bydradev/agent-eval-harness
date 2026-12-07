@@ -1,0 +1,7 @@
+{
+ "id": "_smoke",
+ "kind": "smoke",
+ "deliverable": "report",
+ "checks": [],
+ "max_minutes": 5
+}

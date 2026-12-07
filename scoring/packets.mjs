@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+// node scoring/packets.mjs --suite <dir> <round> <model[,model]> [trials=1,2,3] : one blind
+// packet per task with the prompt, answer key or reference diff, and each
+// model's submissions (diff, final message, check results) under shuffled
+// letters. Key -> <suite>/private/<round>-key.json (graders never see it).
+// v2: no time, steps or "stopped by the harness" banner (they identify the
+// model); model names and machine paths redacted; diffs over 20k characters
+// are cut in the packet and given whole in packets/<task>/<letter>.diff.
+import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { applyRecheck } from "./recheck.mjs";
+import { loadSuite } from "../harness/config.mjs";
+const { suite: C, args } = loadSuite();
+const root = C.dir;
+const [round, ms, tr = "1,2,3"] = args;
+if (!ms) throw new Error("usage: packets.mjs --suite <dir> <round> <model[,model]> [trials]");
+const models = ms.split(","), trials = tr.split(",").map(Number);
+const out = path.join(root, "grading", round);
+fs.mkdirSync(path.join(out, "packets"), { recursive: true });
+const cap = (s, n, what) => (s.length > n ? `${s.slice(0, n)}\n[... ${what} cut at ${n} of ${s.length} characters]` : s);
+const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
+// Blinding: model and provider names, the sandbox folder, run paths and the
+// home folder are replaced, since any of them can identify the model.
+// Only the models in this round: their ids, families and display names
+// (e.g. "Acme Coder 2 Flash"), with any version/size words after
+// the family. Words like "claude" also occur in the repos' own code, so they
+// aren't on the list.
+const catalogueNames = (() => { try { const j = JSON.parse(fs.readFileSync(path.join(root, "cache", "models-catalogue.json"), "utf8")); const out = []; const walk = (o) => { if (o && typeof o === "object") { if (typeof o.id === "string" && models.includes(o.id) && typeof o.name === "string") out.push(o.name); for (const v of Object.values(o)) walk(v); } }; walk(j); return out; } catch { return []; } })();
+const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const families = [...new Set(models.map((m) => m.split("-")[0]))].filter((w) => w.length >= 3);
+const MODEL_RE = new RegExp([
+  ...[...new Set([...models, ...catalogueNames])].sort((a, b) => b.length - a.length).map((w) => esc(w).replace(/[- ]/g, "[\\s_-]*")),
+  ...families.map((f) => `${esc(f)}(?:[\\s_-]*(?:[a-z]?\\d+(?:\\.\\d+)*[a-z]?|flash|pro|mini|max|turbo|lite|chat|reasoner|coder|instruct|preview|thinking))*`),
+].join("|"), "gi");
+const paths = (s) => s.replace(/\/private\/tmp\/[0-9a-f]{10}\//g, "<workdir>/").replace(/\/(private\/)?tmp\/[0-9a-f]{10}\b/g, "<workdir>")
+  .replace(/[\w./~-]*\/runs(-v1)?\/[\w.+-]+\/[\w-]+\/t\d/g, "<run>").replace(/\/Users\/[\w.-]+/g, "~");
+// Messages and check output: every match. Diffs: only lines the model added,
+// and not names the repository itself already contains (a repository's own
+// workflows may name a model).
+const blind = (s) => paths(s).replace(MODEL_RE, "[model]");
+const blindDiff = (d, repoNames) => d.split("\n").map((l) => (l.startsWith("+") && !l.startsWith("+++") ? paths(l).replace(MODEL_RE, (m) => (repoNames.has(m.toLowerCase()) ? m : "[model]")) : paths(l))).join("\n");
+const repoNamesFor = (repo, base) => { try { return new Set(execFileSync("git", ["-C", path.join(C.reposDir, repo), "grep", "-ohiE", MODEL_RE.source.replace(/\(\?:/g, "("), base], { encoding: "utf8", maxBuffer: 1 << 26 }).split("\n").filter(Boolean).map((x) => x.toLowerCase())); } catch { return new Set(); } };
+// Paths under the home folder are shown as ~/..., as in the grader prompt.
+const shown = (p) => p.replace(/^\/Users\/[\w.-]+|^\/home\/[\w.-]+/, "~");
+const key = {};
+const tasks = fs.readdirSync(path.join(root, "tasks")).filter((d) => fs.existsSync(path.join(root, "tasks", d, "task.json")));
+for (const t of tasks) {
+  const T = path.join(root, "tasks", t);
+  const task = JSON.parse(read(path.join(T, "task.json")));
+  const subs = [];
+  for (const m of models) for (const n of trials) {
+    const d = path.join(root, "runs", m, t, `t${n}`);
+    if (!fs.existsSync(path.join(d, "result.json"))) continue;
+    // Rechecked results where they apply, as in score.mjs.
+    subs.push({ who: `${m}/t${n}`, d, r: applyRecheck(root, m, t, n, JSON.parse(read(path.join(d, "result.json"))), d) });
+  }
+  subs.sort((a, b) => crypto.createHash("sha256").update(`${round}:${t}:${a.who}`).digest("hex").localeCompare(crypto.createHash("sha256").update(`${round}:${t}:${b.who}`).digest("hex")));
+  const L = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const repoNames = repoNamesFor(task.repo, task.base_commit);
+  fs.mkdirSync(path.join(out, "packets", t), { recursive: true });
+  key[t] = Object.fromEntries(subs.map((s, i) => [L[i], s.who]));
+  // Long diffs: the first 20k inline, the whole diff in its own file.
+  const fullDiff = (d, rel) => { if (d.length <= 20000) return d; fs.writeFileSync(path.join(out, "packets", rel), d); return `${d.slice(0, 20000)}\n[... cut at 20000 of ${d.length} characters; the whole diff is in packets/${rel}: read it]`; };
+  const sub = (s, i) => {
+    const r = s.r;
+    const checks = r.checks.map((c) => `- ${c.when} check \`${c.name}\`: ${c.pass ? "pass" : `FAIL (exit ${c.exit}): ${blind(c.tail.slice(0, 300))}`}${c.metric !== undefined ? ` (${c.name}: ${c.metric ?? "none"}${c.min !== null && c.min !== undefined ? `, needs ${c.min}` : ""})` : ""}`).join("\n");
+    const hosts = (o) => Object.entries(o || {}).map(([h, n]) => `${h} (${n})`).join(", ") || "none";
+    const web = r.web_allowed ? `\n- Web lookups (docs allowlist only): ${hosts(r.web_allowed)}; blocked: ${hosts(r.web_blocked)}` : "";
+    return `\n## Submission ${L[i]}\n${web}\n- Changed files: ${r.changed_files.length ? r.changed_files.join(", ") : "none"} (${r.lines_changed} lines); commits made: ${r.commits_made}\n\n### Check results (run by the harness after the agent stopped; hidden checks were never visible to the agent)\n\n${checks}\n\n### The agent's final message to the user\n\n${cap(blind(read(path.join(s.d, "final-message.md")).trim()) || "(none)", 20000, "message")}\n\n### The agent's diff against the starting snapshot\n\n\`\`\`diff\n${fullDiff(blindDiff(read(path.join(s.d, "model.diff")), repoNames), `${t}/${L[i]}.diff`)}\n\`\`\`\n`;
+  };
+  const ref = task.kind === "replay"
+    ? `## Reference: the merged pull request's diff (one acceptable solution, not the only one)\n\n\`\`\`diff\n${fullDiff(read(path.join(T, "reference.diff")), `${t}/reference.diff`)}\n\`\`\``
+    : `## Answer key (planted problems and decoys)\n\n${read(path.join(T, "key.md"))}\n\n## The planted change (applied on top of the base commit to make the starting snapshot)\n\n\`\`\`diff\n${cap(read(path.join(T, "plant.patch")), 25000, "plant patch")}\n\`\`\``;
+  const md = `# Task ${t}: ${task.scenario}\n\nRepository: ${task.repo}, checked out locally at ${shown(path.join(C.reposDir, task.repo))}; base commit ${task.base_commit}. ${task.kind === "planted" ? "The starting snapshot was the base commit plus the planted change below, with no git history." : "The starting snapshot was the base commit, with no git history."} Expected deliverable: ${task.deliverable}. Prompt voice: ${task.voice}.${C.grader_notes[task.repo] ? ` Note: ${C.grader_notes[task.repo]}` : ""}\n\n## The prompt the agent received (single shot, no follow-up possible)\n\n${read(path.join(T, "prompt.md")).trim()}\n\n${ref}\n\n# ${subs.length} submissions\n${subs.map(sub).join("")}`;
+  fs.writeFileSync(path.join(out, "packets", `${t}.md`), md);
+  console.log(t, subs.length, `${Math.round(md.length / 1000)}k`);
+}
+fs.mkdirSync(path.join(root, "private"), { recursive: true });
+fs.writeFileSync(path.join(root, "private", `${round}-key.json`), JSON.stringify(key, null, 1));
