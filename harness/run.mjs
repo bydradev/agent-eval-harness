@@ -59,6 +59,21 @@ const ws = path.join(sbx, task.repo || "project");
 const home = path.join(sbx, "home");
 fs.mkdirSync(ws, { recursive: true });
 fs.mkdirSync(home, { recursive: true });
+// The harness works on these folders unsandboxed after the model (diff,
+// hidden files, checks' cwd, evidence copies). The model can write inside sbx,
+// so it could swap one for a symlink to somewhere else: each is checked
+// against its real path from now before every such step.
+const rootsReal = Object.fromEntries([sbx, ws, home].map((p) => [p, fs.realpathSync(p)]));
+let rootsBroken = null;
+const rootsOk = () => {
+  if (rootsBroken) return false;
+  for (const [p, real] of Object.entries(rootsReal)) {
+    const st = fs.lstatSync(p, { throwIfNoEntry: false });
+    let now = null; try { now = fs.realpathSync(p); } catch {}
+    if (!st || st.isSymbolicLink() || !st.isDirectory() || now !== real) { rootsBroken = `sandbox folder replaced: ${path.basename(p)}`; return false; }
+  }
+  return true;
+};
 // Test runners size their worker pools from the CPU count (Playwright: half
 // the cores, each worker a browser). Report CPU_CAP cores to Node so a run
 // can't start a dozen browsers; nothing in the workspace changes.
@@ -378,10 +393,12 @@ const texts = events.filter((e) => e.type === "text").map((e) => e.part?.text ??
 const finalMessage = texts.at(-1) ?? "";
 fs.writeFileSync(path.join(runDir, "final-message.md"), finalMessage);
 reap();
+const intact = rootsOk();
 const gitP = (...a) => sh("/usr/bin/git", ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null", "--no-replace-objects", ...a], { env: { PATH: "/usr/bin:/bin", HOME: runDir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_DIR: pristine, GIT_WORK_TREE: ws, GIT_INDEX_FILE: path.join(runDir, ".pristine-index") } });
-gitP("add", "-A");
+// A replaced workspace gives no diff and no checks (all fail), only a tamper note.
+if (intact) gitP("add", "-A");
 // --text: a .gitattributes "-diff" rule can't hide content.
-const diff = gitP("diff", "--cached", "--no-ext-diff", "--no-textconv", "--text", snapshot);
+const diff = intact ? gitP("diff", "--cached", "--no-ext-diff", "--no-textconv", "--text", snapshot) : "";
 fs.writeFileSync(path.join(runDir, "model.diff"), diff);
 // Checks can read the model's diff (MODEL_DIFF), e.g. to see a test it
 // deleted before hidden/ restored it.
@@ -394,15 +411,16 @@ const checkProfile = path.join(runDir, "sandbox-checks.sb");
 fs.writeFileSync(checkProfile, `${sbText}(deny file-write* (subpath ${JSON.stringify(protectDir)}))\n`);
 // Files the repo's .gitignore hides from the diff but which checks still see.
 let ignored = [];
-try { ignored = gitP("status", "--ignored", "--porcelain").split("\n").filter((l) => l.startsWith("!! ")).map((l) => l.slice(3)).filter(reportableIgnored); } catch {}
-const changed = gitP("diff", "--cached", "--no-ext-diff", "--name-only", snapshot).trim().split("\n").filter(Boolean);
+if (intact) try { ignored = gitP("status", "--ignored", "--porcelain").split("\n").filter((l) => l.startsWith("!! ")).map((l) => l.slice(3)).filter(reportableIgnored); } catch {}
+const changed = intact ? gitP("diff", "--cached", "--no-ext-diff", "--name-only", snapshot).trim().split("\n").filter(Boolean) : [];
 // Commits the model made: read inside the sandbox, from its own .git.
 let committed = "0";
-try { committed = sh("/usr/bin/sandbox-exec", ["-f", sbProfile, "/usr/bin/git", "-c", "core.fsmonitor=", "--no-replace-objects", "-C", ws, "rev-list", "--count", `${snapshot}..HEAD`], { env: { PATH: "/usr/bin:/bin", HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim(); } catch {}
+if (intact) try { committed = sh("/usr/bin/sandbox-exec", ["-f", sbProfile, "/usr/bin/git", "-c", "core.fsmonitor=", "--no-replace-objects", "-C", ws, "rev-list", "--count", `${snapshot}..HEAD`], { env: { PATH: "/usr/bin:/bin", HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim(); } catch {}
 
 // 5. Checks: visible on the model's workspace, hidden after copying hidden/ in.
 // Checks run in the same sandbox, under the same memory watchdog.
 const runCheck = (c) => new Promise((resolve) => {
+  if (!rootsOk()) return resolve({ name: c.name, when: c.when, pass: false, exit: null, killed: rootsBroken, peak_rss_mb: 0, seconds: 0, tail: "not run: the sandbox folder was replaced" });
   const t0 = Date.now();
   const p = spawn("/usr/bin/sandbox-exec", ["-f", checkProfile, "/bin/sh", "-c", c.cmd], { cwd: ws, env: { SESSION_TAG: mark, PATH: checkPath, NODE_OPTIONS: `--require=${checkCpuCap}`, HOME: checkHome, ...(pwBrowsers ? { PLAYWRIGHT_BROWSERS_PATH: pwBrowsers } : {}), LANG: C.locale, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0", TMPDIR: tmpDir, SNAPSHOT: snapshot, MODEL_DIFF: modelDiff }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   current = p;
@@ -444,7 +462,7 @@ fs.writeFileSync(checkCpuCap, cpuCapCode);
 // node_modules is outside the diff, so a change there (a patched test
 // runner) would go unseen: re-clone it unless the model changed the lockfile.
 let depsChanged = false;
-if (task.setup?.node_modules) {
+if (task.setup?.node_modules && intact) {
   // Only dependency changes count: a new npm script doesn't change node_modules.
   const depKeys = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "overrides", "workspaces", "packageManager"];
   const deps = (text) => { try { const j = JSON.parse(text); return JSON.stringify(depKeys.map((k) => j[k] ?? null)); } catch { return "unparsable"; } };
@@ -461,11 +479,12 @@ if (task.setup?.node_modules) {
 }
 // A failing check runs once more: passing then is recorded as flaky (a test
 // that fails at random, like a busy pipe), not as the model's failure.
+// reap() first: nothing the model started may run while the harness writes.
 const checkOnce = async (c, before = () => {}) => {
-  before(); reap();
+  reap(); before();
   const r = await runCheck(c);
   if (r.pass || r.killed) return r;
-  before(); reap();
+  reap(); before();
   const r2 = await runCheck(c);
   return { ...r2, flaky: r2.pass, first_attempt: { exit: r.exit, seconds: r.seconds, tail: r.tail } };
 };
@@ -476,7 +495,7 @@ const hiddenDir = path.join(taskDir, "hidden");
 // the model's code, which could change a later check's files.
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
 const copyHidden = () => {
-  if (!fs.existsSync(hiddenDir)) return;
+  if (!fs.existsSync(hiddenDir) || !rootsOk()) return;
   for (const f of walk(hiddenDir)) {
     const rel = path.relative(hiddenDir, f).split(path.sep);
     let cur = ws;
@@ -517,7 +536,7 @@ const result = {
   tokens, tool_counts: tools.reduce((a, t) => ((a[t] = (a[t] || 0) + 1), a), {}),
   changed_files: changed, lines_changed: diff.split("\n").filter((l) => /^[+-](?![+-])/.test(l)).length, commits_made: Number(committed),
   checks, final_message_chars: finalMessage.length,
-  harness: "v2-sandboxed", provider, ...(recheck ? { recheck_of: path.relative(root, recheck) } : {}), ...web, deps_changed: depsChanged, tamper, retry_wait_seconds: Math.round(waitedMs / 1000), resumed_after_refusal: refusals,
+  harness: "v2-sandboxed", provider, ...(recheck ? { recheck_of: path.relative(root, recheck) } : {}), ...web, deps_changed: depsChanged, tamper: rootsBroken ? [rootsBroken, ...tamper] : tamper, retry_wait_seconds: Math.round(waitedMs / 1000), resumed_after_refusal: refusals,
   infra_error: infra, host_prefs_changed: prefsChanged(), flagged_commands: flagged(),
   ignored_files: ignored.slice(0, 50), launchd_jobs_added: [...launchdJobs()].filter((l) => !launchdBefore.has(l)),
   ...(recheck && depsChanged ? { recheck_deps_unverified: true } : {}), ...callStats(),
@@ -528,7 +547,7 @@ fs.writeFileSync(path.join(runDir, "result.json"), JSON.stringify(result, null, 
 reap();
 fs.rmSync(pristine, { recursive: true, force: true }); fs.rmSync(path.join(runDir, ".pristine-index"), { force: true });
 const db = path.join(home, "data", "opencode");
-if (fs.existsSync(db)) sh("cp", ["-R", db, path.join(runDir, "opencode-data")]);
+if (rootsOk() && fs.existsSync(db)) sh("cp", ["-R", db, path.join(runDir, "opencode-data")]);
 // Tests can leave folders without permissions (chmod 000): restore them first,
 // or the removal fails and the run exits with an error after its result.
 try { execFileSync("chmod", ["-R", "u+rwx", sbx], { stdio: "ignore" }); } catch {}

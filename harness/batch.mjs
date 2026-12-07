@@ -41,7 +41,8 @@ const root = C.dir;
 const runArgs = (...a) => [path.join(HARNESS, "harness", "run.mjs"), "--suite", root, ...a];
 const runs = path.join(root, "runs");
 fs.mkdirSync(runs, { recursive: true });
-const logFile = path.join(runs, `batch-${ocv}.log`);
+// One file name for any model ids (a "/" in an id is encoded).
+const logFile = path.join(runs, `batch-${arms.map((a) => a.replace(/%/g, "%25").replace(/\//g, "%2F")).join("+")}.log`);
 const log = (s) => fs.appendFileSync(logFile, `${new Date().toISOString()} ${s}\n`);
 const stopFile = path.join(runs, "STOP");
 

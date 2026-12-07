@@ -51,3 +51,10 @@ test("grader prompt lists each packet path", () => {
   const p = node("grader-prompt.mjs", ["--suite", d, "r1", "g01", "T1,T2", "/pk", "/out"]);
   assert.match(p, /\/pk\/T1\.md, \/pk\/T2\.md/);
 });
+
+test("a given-up run with no token counts costs 0, not NaN", () => {
+  const d = suite();
+  const out = path.join(d, "mech.json");
+  node("score.mjs", ["--suite", d, "vendor/model", "--out", out]);
+  assert.equal(typeof JSON.parse(fs.readFileSync(out, "utf8")).summary["vendor/model"].cost_total, "number");
+});

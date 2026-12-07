@@ -55,7 +55,8 @@ for (const m of models) {
       // All sessions, subagents included (the event stream has only the main one).
       const rd = path.join(root, "runs", m, t, `t${n}`);
       const db = [path.join(rd, "opencode-data", "opencode.db"), path.join(rd, "oc-home", "data", "opencode", "opencode.db")].find((f) => fs.existsSync(f)) ?? "";
-      let k = r.tokens, subs = 0;
+      // A run given up after infrastructure failures has no token counts.
+      let k = { input: 0, output: 0, reasoning: 0, cache_read: 0, ...r.tokens }, subs = 0;
       if (fs.existsSync(db)) {
         const rows = execFileSync("sqlite3", ["-readonly", "-separator", ",", db, "select parent_id is not null, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read from session_v2"], { encoding: "utf8" }).trim().split("\n").filter(Boolean).map((l) => l.split(",").map(Number));
         if (rows.length) { k = { input: 0, output: 0, reasoning: 0, cache_read: 0 }; for (const [sub, i, o, rr, c] of rows) { k.input += i; k.output += o; k.reasoning += rr; k.cache_read += c; subs += sub; } }

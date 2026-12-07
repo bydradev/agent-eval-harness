@@ -10,7 +10,7 @@ import { suiteArgs } from "./config.mjs";
 const { dir: root, args } = suiteArgs();
 const arg = args[0];
 if (!arg) { console.error("usage: watch.mjs --suite <dir> <model[,model...]>"); process.exit(2); }
-const log = path.join(root, "runs", `batch-${arg.split(",").join("+")}.log`);
+const log = path.join(root, "runs", `batch-${arg.split(",").map((a) => a.replace(/%/g, "%25").replace(/\//g, "%2F")).join("+")}.log`);
 
 const summary = (model, task, trial) => {
   const f = path.join(root, "runs", model, task, `t${trial}`, "result.json");

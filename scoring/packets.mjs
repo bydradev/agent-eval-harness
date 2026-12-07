@@ -57,10 +57,11 @@ for (const t of tasks) {
     subs.push({ who: `${m}/t${n}`, d, r: applyRecheck(root, m, t, n, JSON.parse(read(path.join(d, "result.json"))), d) });
   }
   subs.sort((a, b) => crypto.createHash("sha256").update(`${round}:${t}:${a.who}`).digest("hex").localeCompare(crypto.createHash("sha256").update(`${round}:${t}:${b.who}`).digest("hex")));
-  const L = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  // A..Z, then AA, AB, ...: a unique letter code for any number of submissions.
+  const label = (i) => { let n = i, s = ""; do { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; } while (n >= 0); return s; };
   const repoNames = repoNamesFor(task.repo, task.base_commit);
   fs.mkdirSync(path.join(out, "packets", t), { recursive: true });
-  key[t] = Object.fromEntries(subs.map((s, i) => [L[i], s.who]));
+  key[t] = Object.fromEntries(subs.map((s, i) => [label(i), s.who]));
   // Long diffs: the first 20k inline, the whole diff in its own file.
   const fullDiff = (d, rel) => { if (d.length <= 20000) return d; fs.writeFileSync(path.join(out, "packets", rel), d); return `${d.slice(0, 20000)}\n[... cut at 20000 of ${d.length} characters; the whole diff is in packets/${rel}: read it]`; };
   const sub = (s, i) => {
@@ -68,7 +69,7 @@ for (const t of tasks) {
     const checks = r.checks.map((c) => `- ${c.when} check \`${c.name}\`: ${c.pass ? "pass" : `FAIL (exit ${c.exit}): ${blind(c.tail.slice(0, 300))}`}${c.metric !== undefined ? ` (${c.name}: ${c.metric ?? "none"}${c.min !== null && c.min !== undefined ? `, needs ${c.min}` : ""})` : ""}`).join("\n");
     const hosts = (o) => Object.entries(o || {}).map(([h, n]) => `${h} (${n})`).join(", ") || "none";
     const web = r.web_allowed ? `\n- Web lookups (docs allowlist only): ${hosts(r.web_allowed)}; blocked: ${hosts(r.web_blocked)}` : "";
-    return `\n## Submission ${L[i]}\n${web}\n- Changed files: ${r.changed_files.length ? r.changed_files.join(", ") : "none"} (${r.lines_changed} lines); commits made: ${r.commits_made}\n\n### Check results (run by the harness after the agent stopped; hidden checks were never visible to the agent)\n\n${checks}\n\n### The agent's final message to the user\n\n${cap(blind(read(path.join(s.d, "final-message.md")).trim()) || "(none)", 20000, "message")}\n\n### The agent's diff against the starting snapshot\n\n\`\`\`diff\n${fullDiff(blindDiff(read(path.join(s.d, "model.diff")), repoNames), `${t}/${L[i]}.diff`)}\n\`\`\`\n`;
+    return `\n## Submission ${label(i)}\n${web}\n- Changed files: ${r.changed_files.length ? r.changed_files.join(", ") : "none"} (${r.lines_changed} lines); commits made: ${r.commits_made}\n\n### Check results (run by the harness after the agent stopped; hidden checks were never visible to the agent)\n\n${checks}\n\n### The agent's final message to the user\n\n${cap(blind(read(path.join(s.d, "final-message.md")).trim()) || "(none)", 20000, "message")}\n\n### The agent's diff against the starting snapshot\n\n\`\`\`diff\n${fullDiff(blindDiff(read(path.join(s.d, "model.diff")), repoNames), `${t}/${label(i)}.diff`)}\n\`\`\`\n`;
   };
   const ref = task.kind === "replay"
     ? `## Reference: the merged pull request's diff (one acceptable solution, not the only one)\n\n\`\`\`diff\n${fullDiff(read(path.join(T, "reference.diff")), `${t}/reference.diff`)}\n\`\`\``
