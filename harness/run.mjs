@@ -81,6 +81,7 @@ const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: "utf8",
 const suiteVenv = C.venv;
 const pyHome = path.join(home, ".local", "py");
 const venv = path.join(pyHome, "bin");
+if (suiteVenv && !fs.existsSync(path.join(suiteVenv, "pyvenv.cfg"))) throw new Error(`python_venv ${suiteVenv} is not a venv (no pyvenv.cfg)`);
 if (suiteVenv) {
   const pyVer = fs.readdirSync(path.join(suiteVenv, "lib")).find((d) => d.startsWith("python"));
   fs.mkdirSync(venv, { recursive: true }); fs.mkdirSync(path.join(pyHome, "lib"), { recursive: true });

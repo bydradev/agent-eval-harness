@@ -55,8 +55,8 @@ Every script takes the suite with `--suite <dir>`, or from `EVAL_SUITE`.
 | `models.<id>` | `provider` (optional), `price` (`in`, `cache`, `out` in $/M tokens; optional `peak_hours_utc` billed 2x on weekdays, `factor`) |
 | `limits` | `max_rss_mb`, `heavy_rss_mb`, `max_minutes`, `check_minutes`, `cpu_cap` |
 | `heavy_repos` | Repositories whose checks start browsers: more memory, one run at a time |
-| `toolchain_read_paths` | Folders under your home a run may read (node, python installs). The `bin/` and `lib/node_modules` of the Node running the harness are always allowed |
-| `python_venv` | A venv linked into each run's home (optional; refused if it isn't a venv) |
+| `toolchain_read_paths` | Folders under your home a run may read (node, python installs). The `bin/`, `lib/node_modules` and `include/` of the Node running the harness are always allowed (so a Node installed straight into `~/bin` makes all of `~/bin` readable) |
+| `python_venv` | A venv linked into each run's home (optional; a run refuses to start if it isn't a venv) |
 | `playwright_browsers` | Playwright's browser folder (optional) |
 | `locale` | `LANG` inside runs (default `en_US.UTF-8`) |
 | `web_allowlist` | A JSON file of allowed documentation hosts (default `harness/web-allowlist.json`) |

@@ -63,7 +63,6 @@ export function loadConfig(dir) {
   c.reposDir = expand(c.repos_dir, dir);
   c.bin = c.opencode.bin ? expand(c.opencode.bin, dir) : null;
   c.venv = c.python_venv ? expand(c.python_venv, dir) : null;
-  if (c.venv && !fs.existsSync(path.join(c.venv, "pyvenv.cfg"))) throw new Error(`python_venv ${c.venv} is not a venv (no pyvenv.cfg)`);
   c.pwBrowsers = c.playwright_browsers ? expand(c.playwright_browsers, dir) : null;
   c.readPaths = c.toolchain_read_paths.map((p) => expand(p, dir));
   const allow = c.web_allowlist ? expand(c.web_allowlist, dir) : path.join(HARNESS, "harness", "web-allowlist.json");
@@ -80,12 +79,13 @@ export function providerFor(c, model) {
 }
 
 // What a run may read outside its sandbox: the Node the harness runs on (on
-// PATH inside the run: its bin/ and lib/node_modules, never the whole
-// install prefix, which can be ~ or ~/.local), the suite's toolchains and venv.
+// PATH inside the run: its bin/, lib/node_modules and include/ (headers for
+// native addons), never the whole install prefix, which can be ~ or ~/.local),
+// the suite's toolchains and venv.
 export function runReadPaths(c, execPath = process.execPath) {
   const real = fs.realpathSync(execPath);
   const prefix = path.dirname(path.dirname(real));
-  const node = [real, path.join(prefix, "bin"), path.join(prefix, "lib", "node_modules")];
+  const node = [real, path.join(prefix, "bin"), path.join(prefix, "lib", "node_modules"), path.join(prefix, "include")];
   return [...new Set([...node, ...c.readPaths, ...(c.venv ? [c.venv] : [])])];
 }
 

@@ -50,10 +50,6 @@ test("run read paths: Node's bin and lib/node_modules, never its whole prefix", 
   assert.ok(p.includes(path.join(os.homedir(), "tools")));
 });
 
-test("a configured venv that isn't one is refused", () => {
-  assert.throws(() => loadConfig(tmpSuite({ python_venv: "missing-venv" })), /not a venv/);
-});
-
 test("bad provider routes are refused", () => {
   assert.throws(() => loadConfig(tmpSuite({ providers: { ex: { ...P, local: "ex/v1" } } })), /start and end/);
   assert.throws(() => loadConfig(tmpSuite({ providers: { ex: P }, default_provider: "nope" })), /not in providers/);
