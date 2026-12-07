@@ -31,7 +31,7 @@ const stats = (m) => {
   const runs = std.flatMap((t) => (S.tasks[t][m]?.runs || []).map((r) => ({ ...r, task: t })));
   const withOutcome = runs.filter((r) => r.outcome !== null && r.outcome !== undefined);
   const g = G.summary[m];
-  const required = Object.entries(REQUIRED).every(([t, names]) => { const rs = S.tasks[t]?.[m]?.runs || []; return rs.length > 0 && rs.every((r) => names.every((n) => !r.failed.includes(n))); });
+  const required = Object.entries(REQUIRED).every(([t, names]) => { const rs = S.tasks[t]?.[m]?.runs || []; return rs.length > 0 && rs.every((r) => !r.infra_gave_up && names.every((n) => !r.failed.includes(n))); }); // a given-up run ran no checks
   return {
     outcome: withOutcome.filter((r) => r.outcome).length / withOutcome.length,
     // Time limit only (memory kills and given-up runs are reported apart).

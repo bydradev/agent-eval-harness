@@ -107,6 +107,7 @@ const start = (job) => {
       }
     }
     log(`${done ? "done" : `FAILED (exit ${code}), requeued`} ${job.c} ${job.a} t${job.t}: ${out.trim().split("\n").slice(-2).join(" | ").slice(0, 400)}`);
+    if (!done && shuttingDown) return;
     if (!done) { job.fails = (job.fails || 0) + 1; if (job.fails < 3) queue.push(job); else {
       // Scored as a failed run, not left out (leaving it out would raise the pass rate).
       log(`giving up on ${job.c} ${job.a} t${job.t}`);
@@ -118,7 +119,16 @@ const start = (job) => {
   });
 };
 
-const onSignal = () => { for (const p of running.keys()) p.kill("SIGTERM"); log("batch interrupted"); setTimeout(() => process.exit(130), 5000); };
+// Interrupted: start nothing more (no new runs, no retries), stop the running
+// ones and wait for them to exit (at most 30 s, then force them).
+let shuttingDown = false;
+const onSignal = () => {
+  if (shuttingDown) return;
+  shuttingDown = true; queue = [];
+  for (const p of running.keys()) p.kill("SIGTERM");
+  log("batch interrupted");
+  setTimeout(() => { for (const p of running.keys()) p.kill("SIGKILL"); process.exit(130); }, 30000).unref();
+};
 process.on("SIGINT", onSignal); process.on("SIGTERM", onSignal);
 
 while (queue.length || running.size) {
@@ -129,6 +139,7 @@ while (queue.length || running.size) {
     for (const [p, job] of running) { job.memStops = (job.memStops || 0) + 1; if (job.memStops <= 3) job.fails = (job.fails || 0) - 1; p.kill("SIGTERM"); }
     lowSince = Date.now();
   }
+  if (shuttingDown) { if (!running.size) break; await sleep(500); continue; }
   const canStart = queue.length && running.size < JOBS && !fs.existsSync(stopFile)
     && free >= MIN_FREE && Date.now() - lowSince > 60_000;
   if (canStart) {
@@ -142,3 +153,4 @@ while (queue.length || running.size) {
   await sleep(5000);
 }
 log(`batch ${ocv} finished, ${queue.length} left`);
+if (shuttingDown) process.exit(130);

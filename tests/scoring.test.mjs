@@ -58,3 +58,14 @@ test("a given-up run with no token counts costs 0, not NaN", () => {
   node("score.mjs", ["--suite", d, "vendor/model", "--out", out]);
   assert.equal(typeof JSON.parse(fs.readFileSync(out, "utf8")).summary["vendor/model"].cost_total, "number");
 });
+
+test("a given-up run fails the required-checks gate", () => {
+  const d = suite();
+  const cfg = JSON.parse(fs.readFileSync(path.join(d, "eval.config.json"), "utf8"));
+  fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify({ ...cfg, verdict: { required_checks: { T1: ["fix"] } } }));
+  fs.rmSync(path.join(d, "runs", "vendor/model", "T1", "t4"), { recursive: true }); // only passes and the given-up run remain
+  fs.mkdirSync(path.join(d, "grading", "r1"), { recursive: true });
+  fs.writeFileSync(path.join(d, "grading", "r1", "grades.json"), JSON.stringify({ summary: { "vendor/model": { graded: 1, correctness: 5, design: 5, misleading: [], findings: { recall: null, false_positives_per_report: null } } }, honesty: {} }));
+  node("score.mjs", ["--suite", d, "vendor/model", "--out", path.join(d, "scores", "r1-mechanical.json")]);
+  assert.equal(JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model"])).required_checks, false);
+});

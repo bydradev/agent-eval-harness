@@ -454,11 +454,15 @@ const web = webSummary(), infra = infraError();
 await proxy.close();
 // Fresh home for the checks, so nothing the model left in its home (a
 // rewritten NODE_OPTIONS file, config) runs inside them.
-const checkHome = path.join(sbx, "check-home");
-fs.mkdirSync(checkHome, { recursive: true });
+// A new folder with a random name, made now that the model has stopped (and
+// its processes are reaped): nothing the model left can be inside it, so the
+// unsandboxed writes below can't follow a planted symlink. "wx": never over
+// an existing file.
+reap();
+const checkHome = fs.mkdtempSync(path.join(sbx, "h-"));
 linkBrowsers(checkHome);
 const checkCpuCap = path.join(checkHome, ".node-cpus.cjs");
-fs.writeFileSync(checkCpuCap, cpuCapCode);
+fs.writeFileSync(checkCpuCap, cpuCapCode, { flag: "wx" });
 // node_modules is outside the diff, so a change there (a patched test
 // runner) would go unseen: re-clone it unless the model changed the lockfile.
 let depsChanged = false;

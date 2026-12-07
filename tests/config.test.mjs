@@ -75,3 +75,9 @@ test("nothing the harness runs after the model resolves programs through the mod
   assert.match(s, /spawn\("\/usr\/bin\/sandbox-exec", \["-f", checkProfile[^\n]*PATH: checkPath/);
   assert.doesNotMatch(s.slice(s.indexOf("const gitP")), /PATH: basePath/);
 });
+
+test("the checks' home is a fresh random folder, and its files are never written over existing ones", () => {
+  const s = fs.readFileSync(path.join(HARNESS, "harness", "run.mjs"), "utf8");
+  assert.match(s, /const checkHome = fs\.mkdtempSync\(/);
+  assert.match(s, /writeFileSync\(checkCpuCap, cpuCapCode, \{ flag: "wx" \}\)/);
+});
