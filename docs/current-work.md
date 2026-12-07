@@ -8,4 +8,6 @@ Date each entry, and delete it once it no longer applies.
 
 ## In progress
 
-Nothing yet.
+- 2026-12-07: #3, move the sandboxed harness here as a suite-driven tool
+  (branch `feat/3-suite-driven-harness`). No licence file yet: one is to be
+  chosen before the repository is made public.
