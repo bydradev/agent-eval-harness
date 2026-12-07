@@ -8,6 +8,23 @@ Date each entry, and delete it once it no longer applies.
 
 ## In progress
 
-- 2026-12-07: #3, move the sandboxed harness here as a suite-driven tool
-  (branch `feat/3-suite-driven-harness`). No licence file yet: one is to be
-  chosen before the repository is made public.
+- 2026-12-08: #9, close the sandbox and proxy gaps that a fresh-eyes review
+  of the merged harness found (filed with the operator's go-ahead; fixes in a
+  follow-up PR).
+
+## Done
+
+- 2026-12-08: #3, the sandboxed harness moved here as a suite-driven tool,
+  merged in #5 as `905e1b8`.
+
+## Open follow-ups
+
+- 2026-12-08: #7, `npm test` leaves its temporary suites in the system temp
+  folder.
+
+## Not set up yet
+
+- 2026-12-07: no licence file. One is to be chosen before the repository is
+  made public.
+- 2026-12-08: no CI test workflow. `npm test` runs on a developer's Mac only:
+  the self-test needs macOS `sandbox-exec` (`tests/selftest.test.mjs`).
