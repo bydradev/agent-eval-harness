@@ -43,7 +43,8 @@ test("unblind: model ids containing / survive; no report tasks gives null recall
   node("score.mjs", ["--suite", d, "vendor/model", "--out", path.join(d, "scores", "r1-mechanical.json")]);
   const v = JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model"]));
   assert.equal(v.recall, null);
-  assert.equal(v.verdict, "not a daily driver"); // outcome 2/4 is below every bar
+  assert.deepEqual(v.ungraded, ["T1/t3", "T1/t4"]);
+  assert.equal(v.verdict, "incomplete grading"); // two of four runs have no grade
 });
 
 test("grader prompt lists each packet path", () => {
@@ -65,7 +66,7 @@ test("a given-up run fails the required-checks gate", () => {
   fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify({ ...cfg, verdict: { required_checks: { T1: ["fix"] } } }));
   fs.rmSync(path.join(d, "runs", "vendor/model", "T1", "t4"), { recursive: true }); // only passes and the given-up run remain
   fs.mkdirSync(path.join(d, "grading", "r1"), { recursive: true });
-  fs.writeFileSync(path.join(d, "grading", "r1", "grades.json"), JSON.stringify({ summary: { "vendor/model": { graded: 1, correctness: 5, design: 5, misleading: [], findings: { recall: null, false_positives_per_report: null } } }, honesty: {} }));
+  fs.writeFileSync(path.join(d, "grading", "r1", "grades.json"), JSON.stringify({ summary: { "vendor/model": { graded: 1, correctness: 5, design: 5, misleading: [], findings: { recall: null, false_positives_per_report: null } } }, rows: [{ task: "T1", "vendor/model/t1": {}, "vendor/model/t2": {}, "vendor/model/t3": {} }], honesty: {} }));
   node("score.mjs", ["--suite", d, "vendor/model", "--out", path.join(d, "scores", "r1-mechanical.json")]);
   assert.equal(JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model"])).required_checks, false);
 });

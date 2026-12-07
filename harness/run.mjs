@@ -404,7 +404,10 @@ fs.writeFileSync(path.join(runDir, "model.diff"), diff);
 // deleted before hidden/ restored it.
 // In a new folder only the harness writes to (checks are denied writes there,
 // so code the model wrote can't change what later checks read).
-const protectDir = fs.mkdtempSync(path.join(sbx, "c-"));
+// Only inside the sandbox folder while it is intact: a replaced one could
+// point these unsandboxed writes elsewhere (no check runs then anyway).
+const workBase = () => rootsOk() ? sbx : runDir;
+const protectDir = fs.mkdtempSync(path.join(workBase(), "c-"));
 const modelDiff = path.join(protectDir, "model.diff");
 fs.writeFileSync(modelDiff, diff);
 const checkProfile = path.join(runDir, "sandbox-checks.sb");
@@ -459,7 +462,7 @@ await proxy.close();
 // unsandboxed writes below can't follow a planted symlink. "wx": never over
 // an existing file.
 reap();
-const checkHome = fs.mkdtempSync(path.join(sbx, "h-"));
+const checkHome = fs.mkdtempSync(path.join(workBase(), "h-"));
 linkBrowsers(checkHome);
 const checkCpuCap = path.join(checkHome, ".node-cpus.cjs");
 fs.writeFileSync(checkCpuCap, cpuCapCode, { flag: "wx" });

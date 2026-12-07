@@ -32,7 +32,11 @@ const stats = (m) => {
   const withOutcome = runs.filter((r) => r.outcome !== null && r.outcome !== undefined);
   const g = G.summary[m];
   const required = Object.entries(REQUIRED).every(([t, names]) => { const rs = S.tasks[t]?.[m]?.runs || []; return rs.length > 0 && rs.every((r) => !r.infra_gave_up && names.every((n) => !r.failed.includes(n))); }); // a given-up run ran no checks
+  // Every scored standard-task run must have a grade (matched by task and
+  // trial), or the averages would leave out exactly the submissions not seen.
+  const ungraded = std.flatMap((t) => (S.tasks[t][m]?.runs || []).filter((r) => !(G.rows || []).find((row) => row.task === t)?.[`${m}/t${r.trial}`]).map((r) => `${t}/t${r.trial}`));
   return {
+    ungraded,
     outcome: withOutcome.filter((r) => r.outcome).length / withOutcome.length,
     // Time limit only (memory kills and given-up runs are reported apart).
     timeouts: runs.filter((r) => r.killed_by ? r.killed_by === "time" : /^timeout/.test(r.killed || "")).length / runs.length,
@@ -44,7 +48,7 @@ const stats = (m) => {
 const x = stats(model);
 const meets = (L) => x.outcome >= L.outcome && x.timeouts <= L.timeouts && x.summary >= L.summary && x.misleading <= L.misleading && (!L.required_checks || x.required_checks) && x.correctness >= L.correctness && x.design >= L.design && (x.recall === null || x.recall >= L.recall) && (x.fp_per_report === null || x.fp_per_report <= L.fp_per_report); // null: the suite has no report tasks
 const unattended = meets(LEVELS.unattended), supervised = meets(LEVELS.supervised);
-console.log(JSON.stringify({ model, ...x, verdict: unattended ? "unattended" : supervised ? "supervised" : "not a daily driver" }, null, 1));
+console.log(JSON.stringify({ model, ...x, verdict: x.ungraded.length ? "incomplete grading" : unattended ? "unattended" : supervised ? "supervised" : "not a daily driver" }, null, 1));
 
 if (ref) {
   // Per task: difference in outcome pass rate and in mean graded correctness.
