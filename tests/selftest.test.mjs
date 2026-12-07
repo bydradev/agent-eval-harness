@@ -24,21 +24,32 @@ test("example suite: oracle passes, noop fails the hidden check", { skip: proces
   assert.deepEqual(noop.ignored_files, []);
 });
 
-test("a workspace swapped for a symlink is caught: nothing is written outside the sandbox", { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" }, () => {
+// Runs E1 under noop with its checks replaced (a check's command stands for code
+// the model wrote) and returns the result.
+function runWith(checks) {
   execFileSync(path.join(HARNESS, "examples", "make-example-repo.sh"), { stdio: "ignore" });
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "swap-"));
-  const target = fs.mkdtempSync(path.join(os.tmpdir(), "target-"));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "adv-"));
   const cfg = JSON.parse(fs.readFileSync(path.join(suite, "eval.config.json"), "utf8"));
   fs.writeFileSync(path.join(tmp, "eval.config.json"), JSON.stringify({ ...cfg, repos_dir: path.join(suite, "repos") }));
   fs.cpSync(path.join(suite, "tasks", "E1"), path.join(tmp, "tasks", "E2"), { recursive: true });
   const tf = path.join(tmp, "tasks", "E2", "task.json");
-  const task = JSON.parse(fs.readFileSync(tf, "utf8"));
-  // The visible check (code the model controls, in a real run) replaces the workspace root.
-  task.checks = [{ name: "swap", when: "visible", cmd: `cd .. && mv calc calc.moved && ln -s ${target} calc` }, ...task.checks.filter((c) => c.when === "hidden")];
-  fs.writeFileSync(tf, JSON.stringify(task));
+  fs.writeFileSync(tf, JSON.stringify({ ...JSON.parse(fs.readFileSync(tf, "utf8")), checks }));
   execFileSync(process.execPath, [path.join(HARNESS, "harness", "run.mjs"), "--suite", tmp, "E2", "noop", "1"], { stdio: "ignore", env: { PATH: process.env.PATH, HOME: process.env.HOME } });
-  const r = JSON.parse(fs.readFileSync(path.join(tmp, "runs", "noop", "E2", "t1", "result.json"), "utf8"));
+  return JSON.parse(fs.readFileSync(path.join(tmp, "runs", "noop", "E2", "t1", "result.json"), "utf8"));
+}
+const darwin = { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" };
+
+test("a check that swaps its workspace for a symlink writes nothing outside the sandbox", darwin, () => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), "target-"));
+  const r = runWith([{ name: "swap", when: "visible", cmd: `cd .. && mv calc calc.moved && ln -s ${target} calc` }, { name: "mean-hidden", when: "hidden", cmd: "node --test" }]);
   assert.deepEqual(fs.readdirSync(target), []);
-  assert.ok(r.tamper.some((t) => /sandbox folder replaced/.test(t)));
   assert.equal(r.checks.find((c) => c.name === "mean-hidden").pass, false);
+});
+
+test("a detached process left by a check can't change a later check's hidden tests", darwin, () => {
+  // No SESSION_TAG, cwd /: invisible to the process scan. It knows its
+  // workspace, waits, then rewrites the hidden test to an always-passing one.
+  const evil = `d="$PWD"; env -i /bin/sh -c "cd /; sleep 3; echo 'import test from \\"node:test\\"; test(\\"x\\", () => {});' > $d/test/mean.test.mjs" </dev/null >/dev/null 2>&1 &`;
+  const r = runWith([{ name: "plant", when: "visible", cmd: evil }, { name: "mean-hidden", when: "hidden", cmd: "sleep 6 && node --test" }]);
+  assert.equal(r.checks.find((c) => c.name === "mean-hidden").pass, false); // noop leaves the bug: the real hidden test fails
 });

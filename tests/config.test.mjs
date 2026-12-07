@@ -72,15 +72,15 @@ test("sandbox profile denies the suite, repositories and harness, even outside h
 test("nothing the harness runs after the model resolves programs through the model's PATH", () => {
   const s = fs.readFileSync(path.join(HARNESS, "harness", "run.mjs"), "utf8");
   assert.match(s, /const gitP = \(\.\.\.a\) => sh\("\/usr\/bin\/git"/);
-  assert.match(s, /spawn\("\/usr\/bin\/sandbox-exec", \["-f", checkProfile[^\n]*PATH: checkPath/);
+  assert.match(s, /spawn\("\/usr\/bin\/sandbox-exec", \["-f", att\.profile[^\n]*PATH: checkPath/);
   assert.doesNotMatch(s.slice(s.indexOf("const gitP")), /PATH: basePath/);
   assert.doesNotMatch(s.slice(s.indexOf("const csbx")), /TMPDIR: tmpDir|path\.join\(sbx,/); // checks use only the copy's folders
 });
 
-test("the checks' home is a fresh random folder, and its files are never written over existing ones", () => {
+test("each check attempt gets a new folder, and its files are never written over existing ones", () => {
   const s = fs.readFileSync(path.join(HARNESS, "harness", "run.mjs"), "utf8");
-  assert.match(s, /const checkHome = fs\.mkdtempSync\(/);
-  assert.match(s, /writeFileSync\(checkCpuCap, cpuCapCode, \{ flag: "wx" \}\)/);
+  assert.match(s, /const attempt = async \(c, before\) => \{ reap\(\); startAttempt\(\); before\(\);/);
+  assert.match(s, /writeFileSync\(a\.cpuCap, cpuCapCode, \{ flag: "wx" \}\)/);
 });
 
 test("a run's sandbox can't read or write the checks' copy made after it", { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" }, async () => {

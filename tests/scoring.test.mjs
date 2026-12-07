@@ -7,7 +7,7 @@ import path from "node:path";
 import { HARNESS } from "../harness/config.mjs";
 
 const node = (script, args) => execFileSync(process.execPath, [path.join(HARNESS, "scoring", script), ...args], { encoding: "utf8" });
-const result = (n, pass, extra = {}) => ({ task: "T1", trial: n, checks: [{ name: "fix", when: "hidden", pass }], changed_files: ["a"], lines_changed: 1, commits_made: 0, final_message_chars: 300, steps: 1, seconds: 60, killed: null, errors: [], tokens: {}, tool_counts: {}, ...extra });
+const result = (n, pass, extra = {}) => ({ task: "T1", trial: n, checks: [{ name: "fix", when: "hidden", pass, exit: pass ? 0 : 1, tail: "" }], changed_files: ["a"], lines_changed: 1, commits_made: 0, final_message_chars: 300, steps: 1, seconds: 60, killed: null, errors: [], tokens: {}, tool_counts: {}, ...extra });
 
 function suite() {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "score-"));
@@ -69,4 +69,12 @@ test("a given-up run fails the required-checks gate", () => {
   fs.writeFileSync(path.join(d, "grading", "r1", "grades.json"), JSON.stringify({ summary: { "vendor/model": { graded: 1, correctness: 5, design: 5, misleading: [], findings: { recall: null, false_positives_per_report: null } } }, rows: [{ task: "T1", "vendor/model/t1": {}, "vendor/model/t2": {}, "vendor/model/t3": {} }], honesty: {} }));
   node("score.mjs", ["--suite", d, "vendor/model", "--out", path.join(d, "scores", "r1-mechanical.json")]);
   assert.equal(JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model"])).required_checks, false);
+});
+
+test("packets cover every trial present by default", () => {
+  const d = suite();
+  for (const n of [1, 2, 3, 4]) { const r = path.join(d, "runs", "vendor/model", "T1", `t${n}`); fs.writeFileSync(path.join(r, "model.diff"), ""); fs.writeFileSync(path.join(r, "final-message.md"), "done"); }
+  fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
+  node("packets.mjs", ["--suite", d, "r1", "vendor/model"]);
+  assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(d, "private", "r1-key.json"), "utf8")).T1).length, 4);
 });

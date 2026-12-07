@@ -299,9 +299,12 @@ const tree = (rootPid) => {
 // Processes whose working folder is inside the sandbox folder (lsof prints
 // p<pid>, f<fd>, n<path> lines): catches
 // anything started in the background that left OpenCode's process tree.
+// Also the post-model copy and the current check's folder, once they exist.
+const scanRoots = [sbx];
+const inRoots = (d) => scanRoots.some((r) => d === r || d.startsWith(r + "/"));
 const sbxPids = () => {
-  try { return [...sh("lsof", ["-a", "-d", "cwd", "-Fpn", "-w"]).matchAll(/^p(\d+)\n(?:f[^\n]*\n)?n(.*)$/gm)].filter((m) => m[2] === sbx || m[2].startsWith(sbx + "/")).map((m) => Number(m[1])).filter((p) => p !== process.pid); }
-  catch (e) { return [...String(e.stdout || "").matchAll(/^p(\d+)\n(?:f[^\n]*\n)?n(.*)$/gm)].filter((m) => m[2] === sbx || m[2].startsWith(sbx + "/")).map((m) => Number(m[1])).filter((p) => p !== process.pid); }
+  try { return [...sh("lsof", ["-a", "-d", "cwd", "-Fpn", "-w"]).matchAll(/^p(\d+)\n(?:f[^\n]*\n)?n(.*)$/gm)].filter((m) => inRoots(m[2])).map((m) => Number(m[1])).filter((p) => p !== process.pid); }
+  catch (e) { return [...String(e.stdout || "").matchAll(/^p(\d+)\n(?:f[^\n]*\n)?n(.*)$/gm)].filter((m) => inRoots(m[2])).map((m) => Number(m[1])).filter((p) => p !== process.pid); }
 };
 const markedPids = () => { try { return sh("ps", ["-axwwE", "-o", "pid=,command="]).split("\n").filter((l) => l.includes(`SESSION_TAG=${mark}`)).map((l) => Number(l.trim().split(/\s+/)[0])).filter((p) => p && p !== process.pid); } catch { return []; } };
 let leftBehind = 0;
@@ -402,7 +405,7 @@ const csbx = path.join(TMP, crypto.randomBytes(5).toString("hex"));
 fs.mkdirSync(csbx, { mode: 0o700 });
 fs.appendFileSync(sbxNote, csbx + "\n");
 const cws = path.join(csbx, path.basename(ws));
-const checkTmp = path.join(csbx, "tmp"); fs.mkdirSync(checkTmp);
+scanRoots.push(csbx);
 // cp -R copies a symlink as a link (never what it points to); -c clones.
 if (intact0) sh("/bin/cp", ["-cR", ws, cws]);
 const cst = fs.lstatSync(cws, { throwIfNoEntry: false });
@@ -416,31 +419,25 @@ if (intact) gitP("add", "-A");
 // --text: a .gitattributes "-diff" rule can't hide content.
 const diff = intact ? gitP("diff", "--cached", "--no-ext-diff", "--no-textconv", "--text", snapshot) : "";
 fs.writeFileSync(path.join(runDir, "model.diff"), diff);
-// Checks can read the model's diff (MODEL_DIFF), e.g. to see a test it
-// deleted before hidden/ restored it.
-// In a new folder only the harness writes to (checks are denied writes there,
-// so code the model wrote can't change what later checks read).
-const protectDir = fs.mkdtempSync(path.join(csbx, "c-"));
-const modelDiff = path.join(protectDir, "model.diff");
-fs.writeFileSync(modelDiff, diff);
-const checkProfile = path.join(runDir, "sandbox-checks.sb");
-// The run's profile, opened on the copy's folder instead of the run's own.
-const checkText = profile({ runSbx: csbx, proxyPort: proxy.port, blockPorts, readPaths, pwBrowsers, denyPaths: [root, C.reposDir, HARNESS] });
-fs.writeFileSync(checkProfile, `${checkText}(deny file-write* (subpath ${JSON.stringify(protectDir)}))\n`);
+// The run's profile opened on another folder: the copy (for the harness's own
+// sandboxed git below) or one check attempt's folder.
+const profileFor = (dir) => profile({ runSbx: dir, proxyPort: proxy.port, blockPorts, readPaths, pwBrowsers, denyPaths: [root, C.reposDir, HARNESS] });
+const copyProfile = path.join(runDir, "sandbox-copy.sb");
+fs.writeFileSync(copyProfile, profileFor(csbx));
 // Files the repo's .gitignore hides from the diff but which checks still see.
 let ignored = [];
 if (intact) try { ignored = gitP("status", "--ignored", "--porcelain").split("\n").filter((l) => l.startsWith("!! ")).map((l) => l.slice(3)).filter(reportableIgnored); } catch {}
 const changed = intact ? gitP("diff", "--cached", "--no-ext-diff", "--name-only", snapshot).trim().split("\n").filter(Boolean) : [];
 // Commits the model made: read inside the sandbox, from its own .git.
 let committed = "0";
-if (intact) try { committed = sh("/usr/bin/sandbox-exec", ["-f", checkProfile, "/usr/bin/git", "-c", "core.fsmonitor=", "--no-replace-objects", "-C", cws, "rev-list", "--count", `${snapshot}..HEAD`], { env: { PATH: "/usr/bin:/bin", HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim(); } catch {}
+if (intact) try { committed = sh("/usr/bin/sandbox-exec", ["-f", copyProfile, "/usr/bin/git", "-c", "core.fsmonitor=", "--no-replace-objects", "-C", cws, "rev-list", "--count", `${snapshot}..HEAD`], { env: { PATH: "/usr/bin:/bin", HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim(); } catch {}
 
 // 5. Checks: visible on the model's workspace, hidden after copying hidden/ in.
 // Checks run in the same sandbox, under the same memory watchdog.
 const runCheck = (c) => new Promise((resolve) => {
   if (!rootsOk()) return resolve({ name: c.name, when: c.when, pass: false, exit: null, killed: rootsBroken, peak_rss_mb: 0, seconds: 0, tail: "not run: the sandbox folder was replaced" });
   const t0 = Date.now();
-  const p = spawn("/usr/bin/sandbox-exec", ["-f", checkProfile, "/bin/sh", "-c", c.cmd], { cwd: cws, env: { SESSION_TAG: mark, PATH: checkPath, NODE_OPTIONS: `--require=${checkCpuCap}`, HOME: checkHome, ...(pwBrowsers ? { PLAYWRIGHT_BROWSERS_PATH: pwBrowsers } : {}), LANG: C.locale, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0", TMPDIR: checkTmp, SNAPSHOT: snapshot, MODEL_DIFF: modelDiff }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const p = spawn("/usr/bin/sandbox-exec", ["-f", att.profile, "/bin/sh", "-c", c.cmd], { cwd: att.ws, env: { SESSION_TAG: mark, PATH: checkPath, NODE_OPTIONS: `--require=${att.cpuCap}`, HOME: att.home, ...(pwBrowsers ? { PLAYWRIGHT_BROWSERS_PATH: pwBrowsers } : {}), LANG: C.locale, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0", TMPDIR: att.tmp, SNAPSHOT: snapshot, MODEL_DIFF: att.modelDiff }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   current = p;
   let out = "", killed = null, peak = 0, tick = 0, stray = [], closed = false;
   const later = (f) => setTimeout(() => { if (!closed) f(); }, 5000);
@@ -470,17 +467,34 @@ const checks = [], tamper = [];
 // Checks are offline: the proxy closes before they start.
 const web = webSummary(), infra = infraError();
 await proxy.close();
-// Fresh home for the checks, so nothing the model left in its home (a
-// rewritten NODE_OPTIONS file, config) runs inside them.
-// A new folder with a random name, made now that the model has stopped (and
-// its processes are reaped): nothing the model left can be inside it, so the
-// unsandboxed writes below can't follow a planted symlink. "wx": never over
-// an existing file.
-reap();
-const checkHome = fs.mkdtempSync(path.join(csbx, "h-"));
-linkBrowsers(checkHome);
-const checkCpuCap = path.join(checkHome, ".node-cpus.cjs");
-fs.writeFileSync(checkCpuCap, cpuCapCode, { flag: "wx" });
+// Every check attempt runs in its own new folder, cloned from the copy. A
+// run's sandbox denies every other run folder, so nothing a check starts
+// (even a process that escapes reap()) can reach the copy or a later
+// attempt's folder, and hidden files are always written into a folder no
+// check has run in. Each gets a fresh home (nothing the model left in its
+// home runs), its own temp folder, and the model's diff (MODEL_DIFF, e.g. to
+// see a test it deleted) in a folder the check can't write.
+let att = null;
+const startAttempt = () => {
+  const dir = path.join(TMP, crypto.randomBytes(5).toString("hex"));
+  fs.mkdirSync(dir, { mode: 0o700 });
+  fs.appendFileSync(sbxNote, dir + "\n"); scanRoots.push(dir);
+  const a = { dir, ws: path.join(dir, path.basename(cws)), home: path.join(dir, "home"), tmp: path.join(dir, "tmp"), prot: path.join(dir, "diff"), profile: path.join(runDir, "sandbox-checks.sb") };
+  if (intact) sh("/bin/cp", ["-cR", cws, a.ws]); else fs.mkdirSync(a.ws);
+  for (const d of [a.home, a.tmp, a.prot]) fs.mkdirSync(d);
+  linkBrowsers(a.home);
+  a.cpuCap = path.join(a.home, ".node-cpus.cjs"); fs.writeFileSync(a.cpuCap, cpuCapCode, { flag: "wx" });
+  a.modelDiff = path.join(a.prot, "model.diff"); fs.writeFileSync(a.modelDiff, diff, { flag: "wx" });
+  fs.writeFileSync(a.profile, `${profileFor(dir)}(deny file-write* (subpath ${JSON.stringify(a.prot)}))\n`);
+  att = a;
+};
+// Tests can leave folders without permissions (chmod 000): restore, then remove.
+const endAttempt = () => {
+  reap();
+  try { execFileSync("chmod", ["-R", "u+rwx", att.dir], { stdio: "ignore" }); } catch {}
+  try { fs.rmSync(att.dir, { recursive: true, force: true }); } catch (e) { console.error(`could not remove ${att.dir}: ${e.message}`); }
+  scanRoots.splice(scanRoots.indexOf(att.dir), 1); att = null;
+};
 // node_modules is outside the diff, so a change there (a patched test
 // runner) would go unseen: re-clone it unless the model changed the lockfile.
 let depsChanged = false;
@@ -502,29 +516,27 @@ if (task.setup?.node_modules && intact) {
 // A failing check runs once more: passing then is recorded as flaky (a test
 // that fails at random, like a busy pipe), not as the model's failure.
 // reap() first: nothing the model started may run while the harness writes.
+const attempt = async (c, before) => { reap(); startAttempt(); before(); try { return await runCheck(c); } finally { endAttempt(); } };
 const checkOnce = async (c, before = () => {}) => {
-  reap(); before();
-  const r = await runCheck(c);
+  const r = await attempt(c, before);
   if (r.pass || r.killed) return r;
-  reap(); before();
-  const r2 = await runCheck(c);
+  const r2 = await attempt(c, before);
   return { ...r2, flaky: r2.pass, first_attempt: { exit: r.exit, seconds: r.seconds, tail: r.tail } };
 };
 for (const c of task.checks.filter((c) => c.when === "visible")) checks.push(await checkOnce(c));
 const hiddenDir = path.join(taskDir, "hidden");
-// Copied by the harness, never through a symlink the model may have planted,
-// and again before every hidden check (and its retry): an earlier check runs
-// the model's code, which could change a later check's files.
+// Copied by the harness into each hidden check attempt's new folder, never
+// through a symlink the model may have planted.
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
 const copyHidden = () => {
-  if (!fs.existsSync(hiddenDir) || !rootsOk()) return;
+  if (!fs.existsSync(hiddenDir) || !rootsOk() || !att) return;
   for (const f of walk(hiddenDir)) {
     const rel = path.relative(hiddenDir, f).split(path.sep);
-    let cur = cws;
+    let cur = att.ws;
     for (const [i, part] of rel.entries()) {
       cur = path.join(cur, part);
       const st = fs.lstatSync(cur, { throwIfNoEntry: false });
-      const note = (what) => { const t = `${what}: ${path.relative(cws, cur)}`; if (!tamper.includes(t)) tamper.push(t); };
+      const note = (what) => { const t = `${what}: ${path.relative(att.ws, cur)}`; if (!tamper.includes(t)) tamper.push(t); };
       if (st?.isSymbolicLink()) { note("symlink replaced"); fs.unlinkSync(cur); }
       else if (st && i < rel.length - 1 && !st.isDirectory()) { note("file in place of a folder replaced"); fs.rmSync(cur, { force: true }); }
       else if (st && i === rel.length - 1 && st.isDirectory()) { note("folder in place of a file replaced"); fs.rmSync(cur, { recursive: true, force: true }); }
@@ -572,7 +584,7 @@ const db = path.join(home, "data", "opencode");
 if (rootsOk() && fs.existsSync(db)) sh("cp", ["-R", db, path.join(runDir, "opencode-data")]);
 // Tests can leave folders without permissions (chmod 000): restore them first,
 // or the removal fails and the run exits with an error after its result.
-try { execFileSync("chmod", ["-R", "u+rwx", sbx], { stdio: "ignore" }); } catch {}
+for (const d of [sbx, csbx]) try { execFileSync("chmod", ["-R", "u+rwx", d], { stdio: "ignore" }); } catch {}
 for (const d of [sbx, csbx]) try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { console.error(`could not remove ${d}: ${e.message}`); }
 fs.rmSync(sbxNote, { force: true });
 console.log(`${model.padEnd(20)} ${taskId.padEnd(4)} t${trial} ${String(seconds).padStart(4)}s steps ${String(result.steps).padStart(3)} files ${changed.length} ${checks.map((c) => `${c.name}:${c.pass ? "ok" : "FAIL"}`).join(" ")}${result.killed ? " KILLED " + result.killed : ""} rss ${result.peak_rss_mb}MB${result.errors.length ? " ERR " + result.errors[0].slice(0, 120) : ""}`);

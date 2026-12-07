@@ -1,6 +1,6 @@
 # Grading protocol
 
-Blind grading covers all three trials of every model in the round. Each task
+Blind grading covers every trial of every model in the round. Each task
 packet (`node scoring/packets.mjs --suite <dir> <round> <models>`) holds the submissions
 under shuffled letters, with the prompt, the answer key or the reference
 diff, and each submission's check results, final message and diff (capped at

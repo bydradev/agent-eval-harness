@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// node scoring/packets.mjs --suite <dir> <round> <model[,model]> [trials=1,2,3] : one blind
+// node scoring/packets.mjs --suite <dir> <round> <model[,model]> [trials, default: all present] : one blind
 // packet per task with the prompt, answer key or reference diff, and each
 // model's submissions (diff, final message, check results) under shuffled
 // letters. Key -> <suite>/private/<round>-key.json (graders never see it).
@@ -14,9 +14,11 @@ import { applyRecheck } from "./recheck.mjs";
 import { loadSuite } from "../harness/config.mjs";
 const { suite: C, args } = loadSuite();
 const root = C.dir;
-const [round, ms, tr = "1,2,3"] = args;
-if (!ms) throw new Error("usage: packets.mjs --suite <dir> <round> <model[,model]> [trials]");
-const models = ms.split(","), trials = tr.split(",").map(Number);
+const [round, ms, tr] = args;
+if (!ms) throw new Error("usage: packets.mjs --suite <dir> <round> <model[,model]> [trials, default: all present]");
+// Default: every trial folder present (t1, t2, ...), as score.mjs scores them.
+const models = ms.split(","), only = tr ? new Set(tr.split(",").map(Number)) : null;
+const trialsOf = (m, t) => { const d = path.join(root, "runs", m, t); return (fs.existsSync(d) ? fs.readdirSync(d) : []).filter((x) => /^t\d+$/.test(x)).map((x) => Number(x.slice(1))).filter((n) => !only || only.has(n)).sort((a, b) => a - b); };
 const out = path.join(root, "grading", round);
 fs.mkdirSync(path.join(out, "packets"), { recursive: true });
 const cap = (s, n, what) => (s.length > n ? `${s.slice(0, n)}\n[... ${what} cut at ${n} of ${s.length} characters]` : s);
@@ -50,7 +52,7 @@ for (const t of tasks) {
   const T = path.join(root, "tasks", t);
   const task = JSON.parse(read(path.join(T, "task.json")));
   const subs = [];
-  for (const m of models) for (const n of trials) {
+  for (const m of models) for (const n of trialsOf(m, t)) {
     const d = path.join(root, "runs", m, t, `t${n}`);
     if (!fs.existsSync(path.join(d, "result.json"))) continue;
     // Rechecked results where they apply, as in score.mjs.
