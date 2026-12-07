@@ -1,0 +1,11 @@
+diff --git a/calc.mjs b/calc.mjs
+index 64af62a..ac517c1 100644
+--- a/calc.mjs
++++ b/calc.mjs
+@@ -6,5 +6,5 @@ export function add(a, b) {
+ // Arithmetic mean of a non-empty list.
+ export function mean(xs) {
+   if (!xs.length) throw new Error("mean of an empty list");
+-  return xs.reduce((s, x) => add(s, x), 0) / xs.length;
++  return xs.reduce((s, x) => add(s, x), 0) / (xs.length - 1);
+ }

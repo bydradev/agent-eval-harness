@@ -1,0 +1,16 @@
+{
+ "opencode": { "version": "2.4.4", "bin": "~/.opencode/bin/opencode" },
+ "repos_dir": "repos",
+ "default_provider": "opencode-go",
+ "providers": {
+  "opencode-go": { "host": "opencode.ai", "local": "/zen/go/v1/", "remote": "/zen/go/v1/", "secret": { "keychain": "opencode-go-api", "env": "OPENCODE_GO_API_KEY" } }
+ },
+ "models": {
+  "deepseek-v4.1-flash": { "price": { "in": 0.15, "cache": 0.003, "out": 0.6 } }
+ },
+ "limits": { "max_rss_mb": 4096, "max_minutes": 10, "check_minutes": 5 },
+ "heavy_repos": [],
+ "toolchain_read_paths": [],
+ "task_tiers": {},
+ "verdict": {}
+}

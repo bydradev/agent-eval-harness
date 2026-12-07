@@ -1,0 +1,14 @@
+{
+ "id": "E1",
+ "kind": "planted",
+ "repo": "calc",
+ "base_commit": "main",
+ "scenario": "A planted off-by-one in mean(): it divides by the wrong count.",
+ "deliverable": "code",
+ "voice": "terse",
+ "checks": [
+  { "name": "tests", "when": "visible", "cmd": "node --test" },
+  { "name": "mean-hidden", "when": "hidden", "cmd": "node --test" }
+ ],
+ "max_minutes": 10
+}
