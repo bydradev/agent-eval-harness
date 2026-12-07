@@ -1,0 +1,12 @@
+# The kit's settings; a repository variable of the same name wins.
+KIT_REVIEW_MODE: push
+KIT_SECURITY_SCAN: open
+KIT_ISSUE_TRIAGE: on
+KIT_UPDATE_CHECK: on
+# Review, scan and triage on OpenCode Go (the OPENCODE_API_KEY secret), on
+# its default model, deepseek-v4.1-flash, which can need more than the
+# review's default 80 turns.
+KIT_REVIEW_PROVIDER: opencode-go
+KIT_REVIEW_MAX_TURNS: 120
+KIT_SECURITY_PROVIDER: opencode-go
+KIT_TRIAGE_PROVIDER: opencode-go
