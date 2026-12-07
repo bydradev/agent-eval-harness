@@ -74,10 +74,27 @@ test("nothing the harness runs after the model resolves programs through the mod
   assert.match(s, /const gitP = \(\.\.\.a\) => sh\("\/usr\/bin\/git"/);
   assert.match(s, /spawn\("\/usr\/bin\/sandbox-exec", \["-f", checkProfile[^\n]*PATH: checkPath/);
   assert.doesNotMatch(s.slice(s.indexOf("const gitP")), /PATH: basePath/);
+  assert.doesNotMatch(s.slice(s.indexOf("const csbx")), /TMPDIR: tmpDir|path\.join\(sbx,/); // checks use only the copy's folders
 });
 
 test("the checks' home is a fresh random folder, and its files are never written over existing ones", () => {
   const s = fs.readFileSync(path.join(HARNESS, "harness", "run.mjs"), "utf8");
   assert.match(s, /const checkHome = fs\.mkdtempSync\(/);
   assert.match(s, /writeFileSync\(checkCpuCap, cpuCapCode, \{ flag: "wx" \}\)/);
+});
+
+test("a run's sandbox can't read or write the checks' copy made after it", { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" }, async () => {
+  const { profile, TMP } = await import("../harness/sandbox.mjs");
+  const { execFileSync, spawnSync } = await import("node:child_process");
+  const crypto = await import("node:crypto");
+  const own = path.join(TMP, crypto.randomBytes(5).toString("hex")); fs.mkdirSync(own);
+  const sb = path.join(own, "p.sb"); fs.writeFileSync(sb, profile({ runSbx: own, blockPorts: [] }));
+  const copy = path.join(TMP, crypto.randomBytes(5).toString("hex")); fs.mkdirSync(copy); fs.writeFileSync(path.join(copy, "t.js"), "x");
+  try {
+    const w = spawnSync("/usr/bin/sandbox-exec", ["-f", sb, "/bin/sh", "-c", `echo y > ${copy}/t.js`]);
+    const r = spawnSync("/usr/bin/sandbox-exec", ["-f", sb, "/bin/cat", `${copy}/t.js`]);
+    assert.notEqual(w.status, 0); assert.notEqual(r.status, 0);
+    assert.equal(fs.readFileSync(path.join(copy, "t.js"), "utf8"), "x");
+    execFileSync("/usr/bin/sandbox-exec", ["-f", sb, "/bin/sh", "-c", `echo ok > ${own}/w`]); // its own folder still works
+  } finally { fs.rmSync(own, { recursive: true, force: true }); fs.rmSync(copy, { recursive: true, force: true }); }
 });

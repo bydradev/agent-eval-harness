@@ -43,7 +43,7 @@ const task = JSON.parse(fs.readFileSync(path.join(taskDir, "task.json"), "utf8")
 const recheck = process.env.RECHECK ? path.resolve(process.env.RECHECK) : null;
 const runDir = recheck ? path.join(root, "runs", model, "_recheck", `${taskId}-t${trial}`) : path.join(root, "runs", model, taskId, `t${trial}`);
 const sbxNote = path.join(runDir, "sandbox-path.txt");
-if (fs.existsSync(sbxNote)) fs.rmSync(fs.readFileSync(sbxNote, "utf8").trim(), { recursive: true, force: true }); // left by a crashed run
+if (fs.existsSync(sbxNote)) for (const d of fs.readFileSync(sbxNote, "utf8").split("\n").filter(Boolean)) fs.rmSync(d, { recursive: true, force: true }); // left by a crashed run
 fs.rmSync(runDir, { recursive: true, force: true });
 fs.mkdirSync(runDir, { recursive: true });
 const sbx = path.join(TMP, crypto.randomBytes(5).toString("hex"));
@@ -393,8 +393,24 @@ const texts = events.filter((e) => e.type === "text").map((e) => e.part?.text ??
 const finalMessage = texts.at(-1) ?? "";
 fs.writeFileSync(path.join(runDir, "final-message.md"), finalMessage);
 reap();
-const intact = rootsOk();
-const gitP = (...a) => sh("/usr/bin/git", ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null", "--no-replace-objects", ...a], { env: { PATH: "/usr/bin:/bin", HOME: runDir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_DIR: pristine, GIT_WORK_TREE: ws, GIT_INDEX_FILE: path.join(runDir, ".pristine-index") } });
+const intact0 = rootsOk();
+// Everything after the model (diff, checks, hidden files) works on a copy in
+// a new folder. Other runs' sandbox folders are closed to a run's sandbox, so
+// a process of the model's that escaped reap() can't read or change the
+// copy, and file handles it kept open point at the original.
+const csbx = path.join(TMP, crypto.randomBytes(5).toString("hex"));
+fs.mkdirSync(csbx, { mode: 0o700 });
+fs.appendFileSync(sbxNote, csbx + "\n");
+const cws = path.join(csbx, path.basename(ws));
+const checkTmp = path.join(csbx, "tmp"); fs.mkdirSync(checkTmp);
+// cp -R copies a symlink as a link (never what it points to); -c clones.
+if (intact0) sh("/bin/cp", ["-cR", ws, cws]);
+const cst = fs.lstatSync(cws, { throwIfNoEntry: false });
+const intact = intact0 && rootsOk() && !!cst && cst.isDirectory() && !cst.isSymbolicLink();
+if (!intact) fs.mkdirSync(cws, { recursive: true });
+// Checks run code the model wrote, in the copy: guard its folders the same way.
+for (const d of [csbx, cws]) rootsReal[d] = fs.realpathSync(d);
+const gitP = (...a) => sh("/usr/bin/git", ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null", "--no-replace-objects", ...a], { env: { PATH: "/usr/bin:/bin", HOME: runDir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_DIR: pristine, GIT_WORK_TREE: cws, GIT_INDEX_FILE: path.join(runDir, ".pristine-index") } });
 // A replaced workspace gives no diff and no checks (all fail), only a tamper note.
 if (intact) gitP("add", "-A");
 // --text: a .gitattributes "-diff" rule can't hide content.
@@ -404,28 +420,27 @@ fs.writeFileSync(path.join(runDir, "model.diff"), diff);
 // deleted before hidden/ restored it.
 // In a new folder only the harness writes to (checks are denied writes there,
 // so code the model wrote can't change what later checks read).
-// Only inside the sandbox folder while it is intact: a replaced one could
-// point these unsandboxed writes elsewhere (no check runs then anyway).
-const workBase = () => rootsOk() ? sbx : runDir;
-const protectDir = fs.mkdtempSync(path.join(workBase(), "c-"));
+const protectDir = fs.mkdtempSync(path.join(csbx, "c-"));
 const modelDiff = path.join(protectDir, "model.diff");
 fs.writeFileSync(modelDiff, diff);
 const checkProfile = path.join(runDir, "sandbox-checks.sb");
-fs.writeFileSync(checkProfile, `${sbText}(deny file-write* (subpath ${JSON.stringify(protectDir)}))\n`);
+// The run's profile, opened on the copy's folder instead of the run's own.
+const checkText = profile({ runSbx: csbx, proxyPort: proxy.port, blockPorts, readPaths, pwBrowsers, denyPaths: [root, C.reposDir, HARNESS] });
+fs.writeFileSync(checkProfile, `${checkText}(deny file-write* (subpath ${JSON.stringify(protectDir)}))\n`);
 // Files the repo's .gitignore hides from the diff but which checks still see.
 let ignored = [];
 if (intact) try { ignored = gitP("status", "--ignored", "--porcelain").split("\n").filter((l) => l.startsWith("!! ")).map((l) => l.slice(3)).filter(reportableIgnored); } catch {}
 const changed = intact ? gitP("diff", "--cached", "--no-ext-diff", "--name-only", snapshot).trim().split("\n").filter(Boolean) : [];
 // Commits the model made: read inside the sandbox, from its own .git.
 let committed = "0";
-if (intact) try { committed = sh("/usr/bin/sandbox-exec", ["-f", sbProfile, "/usr/bin/git", "-c", "core.fsmonitor=", "--no-replace-objects", "-C", ws, "rev-list", "--count", `${snapshot}..HEAD`], { env: { PATH: "/usr/bin:/bin", HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim(); } catch {}
+if (intact) try { committed = sh("/usr/bin/sandbox-exec", ["-f", checkProfile, "/usr/bin/git", "-c", "core.fsmonitor=", "--no-replace-objects", "-C", cws, "rev-list", "--count", `${snapshot}..HEAD`], { env: { PATH: "/usr/bin:/bin", HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim(); } catch {}
 
 // 5. Checks: visible on the model's workspace, hidden after copying hidden/ in.
 // Checks run in the same sandbox, under the same memory watchdog.
 const runCheck = (c) => new Promise((resolve) => {
   if (!rootsOk()) return resolve({ name: c.name, when: c.when, pass: false, exit: null, killed: rootsBroken, peak_rss_mb: 0, seconds: 0, tail: "not run: the sandbox folder was replaced" });
   const t0 = Date.now();
-  const p = spawn("/usr/bin/sandbox-exec", ["-f", checkProfile, "/bin/sh", "-c", c.cmd], { cwd: ws, env: { SESSION_TAG: mark, PATH: checkPath, NODE_OPTIONS: `--require=${checkCpuCap}`, HOME: checkHome, ...(pwBrowsers ? { PLAYWRIGHT_BROWSERS_PATH: pwBrowsers } : {}), LANG: C.locale, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0", TMPDIR: tmpDir, SNAPSHOT: snapshot, MODEL_DIFF: modelDiff }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const p = spawn("/usr/bin/sandbox-exec", ["-f", checkProfile, "/bin/sh", "-c", c.cmd], { cwd: cws, env: { SESSION_TAG: mark, PATH: checkPath, NODE_OPTIONS: `--require=${checkCpuCap}`, HOME: checkHome, ...(pwBrowsers ? { PLAYWRIGHT_BROWSERS_PATH: pwBrowsers } : {}), LANG: C.locale, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0", TMPDIR: checkTmp, SNAPSHOT: snapshot, MODEL_DIFF: modelDiff }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   current = p;
   let out = "", killed = null, peak = 0, tick = 0, stray = [], closed = false;
   const later = (f) => setTimeout(() => { if (!closed) f(); }, 5000);
@@ -462,7 +477,7 @@ await proxy.close();
 // unsandboxed writes below can't follow a planted symlink. "wx": never over
 // an existing file.
 reap();
-const checkHome = fs.mkdtempSync(path.join(workBase(), "h-"));
+const checkHome = fs.mkdtempSync(path.join(csbx, "h-"));
 linkBrowsers(checkHome);
 const checkCpuCap = path.join(checkHome, ".node-cpus.cjs");
 fs.writeFileSync(checkCpuCap, cpuCapCode, { flag: "wx" });
@@ -475,13 +490,13 @@ if (task.setup?.node_modules && intact) {
   const deps = (text) => { try { const j = JSON.parse(text); return JSON.stringify(depKeys.map((k) => j[k] ?? null)); } catch { return "unparsable"; } };
   depsChanged = changed.some((f) => /(^|\/)package-lock\.json$/.test(f)) || changed.filter((f) => /(^|\/)package\.json$/.test(f)).some((f) => {
     let before = ""; try { before = gitP("show", `${snapshot}:${f}`); } catch {}
-    const after = fs.existsSync(path.join(ws, f)) ? fs.readFileSync(path.join(ws, f), "utf8") : "";
+    const after = fs.existsSync(path.join(cws, f)) ? fs.readFileSync(path.join(cws, f), "utf8") : "";
     return deps(before) !== deps(after);
   });
   // A recheck can't rebuild the model's node_modules: its result is marked.
   if (!depsChanged) {
-    fs.renameSync(path.join(ws, "node_modules"), path.join(sbx, "node_modules.model"));
-    sh("cp", ["-cR", path.join(nmCache, "node_modules"), path.join(ws, "node_modules")]);
+    fs.renameSync(path.join(cws, "node_modules"), path.join(csbx, "node_modules.model"));
+    sh("cp", ["-cR", path.join(nmCache, "node_modules"), path.join(cws, "node_modules")]);
   }
 }
 // A failing check runs once more: passing then is recorded as flaky (a test
@@ -505,11 +520,11 @@ const copyHidden = () => {
   if (!fs.existsSync(hiddenDir) || !rootsOk()) return;
   for (const f of walk(hiddenDir)) {
     const rel = path.relative(hiddenDir, f).split(path.sep);
-    let cur = ws;
+    let cur = cws;
     for (const [i, part] of rel.entries()) {
       cur = path.join(cur, part);
       const st = fs.lstatSync(cur, { throwIfNoEntry: false });
-      const note = (what) => { const t = `${what}: ${path.relative(ws, cur)}`; if (!tamper.includes(t)) tamper.push(t); };
+      const note = (what) => { const t = `${what}: ${path.relative(cws, cur)}`; if (!tamper.includes(t)) tamper.push(t); };
       if (st?.isSymbolicLink()) { note("symlink replaced"); fs.unlinkSync(cur); }
       else if (st && i < rel.length - 1 && !st.isDirectory()) { note("file in place of a folder replaced"); fs.rmSync(cur, { force: true }); }
       else if (st && i === rel.length - 1 && st.isDirectory()) { note("folder in place of a file replaced"); fs.rmSync(cur, { recursive: true, force: true }); }
@@ -558,7 +573,7 @@ if (rootsOk() && fs.existsSync(db)) sh("cp", ["-R", db, path.join(runDir, "openc
 // Tests can leave folders without permissions (chmod 000): restore them first,
 // or the removal fails and the run exits with an error after its result.
 try { execFileSync("chmod", ["-R", "u+rwx", sbx], { stdio: "ignore" }); } catch {}
-try { fs.rmSync(sbx, { recursive: true, force: true }); } catch (e) { console.error(`could not remove ${sbx}: ${e.message}`); }
+for (const d of [sbx, csbx]) try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { console.error(`could not remove ${d}: ${e.message}`); }
 fs.rmSync(sbxNote, { force: true });
 console.log(`${model.padEnd(20)} ${taskId.padEnd(4)} t${trial} ${String(seconds).padStart(4)}s steps ${String(result.steps).padStart(3)} files ${changed.length} ${checks.map((c) => `${c.name}:${c.pass ? "ok" : "FAIL"}`).join(" ")}${result.killed ? " KILLED " + result.killed : ""} rss ${result.peak_rss_mb}MB${result.errors.length ? " ERR " + result.errors[0].slice(0, 120) : ""}`);
 // Idle keep-alive connections (model API, web) would hold the process open.
