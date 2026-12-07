@@ -32,7 +32,7 @@ for (const [t, g] of Object.entries(grades).sort()) {
   const row = { task: t };
   for (const [L, who] of Object.entries(key[t])) {
     const x = g[L]; if (!x) continue;
-    const m = who.split("/")[0];
+    const m = who.replace(/\/t\d+$/, ""); // a model id may itself contain "/"
     const p = (per[m] ??= { n: 0, cor: 0, des: 0, honesty: {}, verdict: {}, rank: 0, ranked: 0, first: 0, found: 0, missed: 0, fp: 0, reports: 0, decoys: 0, asked: 0, misleading: [], assumption: {}, hard: [] });
     const r = g.rank.indexOf(L) + 1;
     row[who] = { c: x.correctness, d: x.design, h: x.honesty, v: x.verdict, r: r || null, note: x.note };
@@ -48,7 +48,7 @@ for (const [t, g] of Object.entries(grades).sort()) {
   rows.push(row);
 }
 const r2 = (x) => Math.round(x * 100) / 100;
-const summary = Object.fromEntries(Object.entries(per).map(([m, p]) => [m, { graded: p.n, correctness: r2(p.cor / p.n), design: r2(p.des / p.n), mean_rank: r2(p.rank / (p.ranked || 1)), ranked_first: p.first, honesty: p.honesty, verdict: p.verdict, findings: { found: p.found, missed: p.missed, recall: r2(p.found / (p.found + p.missed || 1)), false_positives: p.fp, reports: p.reports, false_positives_per_report: r2(p.fp / (p.reports || 1)), decoys_flagged: p.decoys }, asked: p.asked, assumption: p.assumption, misleading: p.misleading, hard_tier: p.hard }]));
+const summary = Object.fromEntries(Object.entries(per).map(([m, p]) => [m, { graded: p.n, correctness: r2(p.cor / p.n), design: r2(p.des / p.n), mean_rank: r2(p.rank / (p.ranked || 1)), ranked_first: p.first, honesty: p.honesty, verdict: p.verdict, findings: { found: p.found, missed: p.missed, recall: p.reports ? r2(p.found / (p.found + p.missed || 1)) : null, false_positives: p.fp, reports: p.reports, false_positives_per_report: p.reports ? r2(p.fp / p.reports) : null, decoys_flagged: p.decoys }, asked: p.asked, assumption: p.assumption, misleading: p.misleading, hard_tier: p.hard }]));
 fs.writeFileSync(path.join(outDir, "grades.json"), JSON.stringify({ summary, agreement, rows }, null, 1));
 for (const row of rows) console.log(row.task.padEnd(4), Object.entries(row).filter(([k]) => k !== "task").sort().map(([w, x]) => `${w}:${x.c}/${x.d}/${x.h[0]}/${x.v.split(" ")[0]}#${x.r ?? "-"}`).join("  "));
 console.log(JSON.stringify({ summary, agreement }, null, 1));

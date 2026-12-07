@@ -62,3 +62,16 @@ test("no private repository names or user paths in the harness code", () => {
     assert.doesNotMatch(s, /\/Users\/[a-z]|\/home\/[a-z]|~\/GitHub/, f);
   }
 });
+
+test("sandbox profile denies the suite, repositories and harness, even outside home", async () => {
+  const { profile } = await import("../harness/sandbox.mjs");
+  const p = profile({ runSbx: "/private/tmp/0123456789", blockPorts: [], denyPaths: ["/Users/Shared/suite", "/opt/repos"] });
+  assert.match(p, /\(deny file-read\* [^\n]*\(subpath "\/Users\/Shared\/suite"\)[^\n]*\(subpath "\/opt\/repos"\)/);
+});
+
+test("nothing the harness runs after the model resolves programs through the model's PATH", () => {
+  const s = fs.readFileSync(path.join(HARNESS, "harness", "run.mjs"), "utf8");
+  assert.match(s, /const gitP = \(\.\.\.a\) => sh\("\/usr\/bin\/git"/);
+  assert.match(s, /spawn\("\/usr\/bin\/sandbox-exec", \["-f", checkProfile[^\n]*PATH: checkPath/);
+  assert.doesNotMatch(s.slice(s.indexOf("const gitP")), /PATH: basePath/);
+});

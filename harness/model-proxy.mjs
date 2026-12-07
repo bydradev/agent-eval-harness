@@ -67,7 +67,9 @@ export function startModelProxy(key, { model = null, upstream, webHosts = [], to
       // client (OpenCode) hung up first, e.g. cancelling a call at exit.
       const finish = (extra) => { if (done) return; done = true; log({ kind: "model", url, method: req.method, status: u.statusCode, started, ...extra, ...(streamError ? { stream_error: streamError } : {}) }); };
       u.on("end", () => finish({ ended: true }));
-      u.on("aborted", () => finish({ ended: false })); u.on("error", () => finish({ ended: false }));
+      // An upstream that drops mid-stream: end the client's response too, so
+      // OpenCode sees the failure at once instead of waiting on a dead stream.
+      u.on("aborted", () => { finish({ ended: false }); res.destroy(); }); u.on("error", () => { finish({ ended: false }); res.destroy(); });
       res.on("close", () => finish(u.complete ? { ended: true } : { client_closed: true }));
       u.pipe(res);
     });

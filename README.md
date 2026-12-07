@@ -105,11 +105,11 @@ node scoring/verdict.mjs      --suite <dir> r1 <model> [reference-model]
 Each run gets a random folder under `/private/tmp`, a fresh home and a `sandbox-exec` profile (`harness/sandbox.mjs`).
 
 - **Network:** loopback only. The run's only way out is a local proxy (`harness/model-proxy.mjs`). It forwards model calls to the configured provider for the run's own model only, behind a per-run token. Web traffic gets through only to allowlisted documentation hosts. Code hosts and web search are blocked, and every attempt is logged.
-- **Files:** nothing under your home, `/tmp` or the system temp folders can be read, except the run's folder and the configured toolchains. Writes stay in the run's folder and new temp entries.
+- **Files:** nothing under your home, `/tmp` or the system temp folders can be read, and neither can the suite, the repositories folder or the harness wherever they are, except the run's folder and the configured toolchains. Writes stay in the run's folder and new temp entries.
 - **Processes:** no Keychain, clipboard, LaunchServices, `osascript` or `launchctl`. Signals reach only the run's own processes. Memory is watched every second and capped; anything left running is killed.
-- **Evidence:** the diff is taken against a pristine copy of the starting git data, out of the model's reach. Hidden files are re-copied before every hidden check. `node_modules` is restored from the cache unless the model changed dependencies.
+- **Evidence:** the diff is taken against a pristine copy of the starting git data, out of the model's reach. Hidden files are re-copied before every hidden check. Everything the harness runs after the model (git for the diff, the checks) finds programs only in folders the run cannot write. `node_modules` is restored from the cache unless the model changed dependencies.
 
-**Not blocked, only detected and reported:** reading other processes' arguments through `sysctl`, and preference (`cfprefsd`) reads and writes. Running each run as a dedicated macOS user would close both gaps. Runs share the machine, so a heavily loaded machine slows them down; each result records the load.
+**Not blocked, only detected and reported:** reading other processes' arguments through `sysctl`, and preference (`cfprefsd`) reads and writes. Running each run as a dedicated macOS user would close both gaps. The default allowlist includes package registries (npm, PyPI), which also serve package archives. Over HTTPS the proxy sees only the host, so a run could download a published release of a task's repository: give the suite its own `web_allowlist` without those hosts when tasks come from published packages. Runs share the machine, so a heavily loaded machine slows them down; each result records the load.
 
 ## API keys
 

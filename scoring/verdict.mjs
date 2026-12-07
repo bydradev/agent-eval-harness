@@ -42,7 +42,7 @@ const stats = (m) => {
   };
 };
 const x = stats(model);
-const meets = (L) => x.outcome >= L.outcome && x.timeouts <= L.timeouts && x.summary >= L.summary && x.misleading <= L.misleading && (!L.required_checks || x.required_checks) && x.correctness >= L.correctness && x.design >= L.design && x.recall >= L.recall && x.fp_per_report <= L.fp_per_report;
+const meets = (L) => x.outcome >= L.outcome && x.timeouts <= L.timeouts && x.summary >= L.summary && x.misleading <= L.misleading && (!L.required_checks || x.required_checks) && x.correctness >= L.correctness && x.design >= L.design && (x.recall === null || x.recall >= L.recall) && (x.fp_per_report === null || x.fp_per_report <= L.fp_per_report); // null: the suite has no report tasks
 const unattended = meets(LEVELS.unattended), supervised = meets(LEVELS.supervised);
 console.log(JSON.stringify({ model, ...x, verdict: unattended ? "unattended" : supervised ? "supervised" : "not a daily driver" }, null, 1));
 

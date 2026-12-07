@@ -18,6 +18,7 @@ const re = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // anything from.
 export const TMP = "/private/tmp";
 
+const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
 // Every parent folder of an allowed path, so paths (and symlinks) resolve.
 const ancestors = (paths) => { const out = new Set(); for (let p of paths) { while ((p = path.dirname(p)) !== "/") out.add(p); } return [...out]; };
 
@@ -31,16 +32,18 @@ export function hostPorts(keep = []) {
 
 // The per-user system temp folder (what mktemp uses when TMPDIR is unset).
 export const SYS_TMP = (() => { try { return fs.realpathSync(execFileSync("getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" }).trim()); } catch { return null; } })();
-// New temp entries a run may create outside its own folder: /tmp/<task
-// prefix>... and mktemp's default <system temp>/tmp.XXXXXXXXXX. Entries that
+// New temp entries a run may create outside its own folder: any new entry in
+// /tmp, and mktemp's default <system temp>/tmp.XXXXXXXXXX. Entries that
 // already exist when the profile is written are denied by name, so a run can
 // never read what an earlier run (or anything else) left there.
 const existing = (dir, prefixes) => { try { return fs.readdirSync(dir).filter((n) => prefixes.some((p) => n.startsWith(p))).map((n) => path.join(dir, n)); } catch { return []; } };
 
 // readPaths: toolchains the run may read under the home folder (node,
 // python, the suite's venv: eval.config.json "toolchain_read_paths" and
-// "python_venv"); pwBrowsers: Playwright's browser folder, if any.
-export function profile({ runSbx, proxyPort = null, tmpPrefixes = [], blockPorts = hostPorts(proxyPort ? [proxyPort] : []), readPaths = [], pwBrowsers = null }) {
+// "python_venv"); pwBrowsers: Playwright's browser folder, if any;
+// denyPaths: folders never readable even outside the home folder (the suite,
+// with its hidden checks, keys and other runs; the repositories; the harness).
+export function profile({ runSbx, proxyPort = null, blockPorts = hostPorts(proxyPort ? [proxyPort] : []), readPaths = [], pwBrowsers = null, denyPaths = [] }) {
   const H = os.homedir();
   const readOk = [runSbx, ...readPaths, ...(pwBrowsers ? [pwBrowsers] : [])];
   // /tmp: a run may create and use new entries, as on a normal machine; every
@@ -60,7 +63,7 @@ export function profile({ runSbx, proxyPort = null, tmpPrefixes = [], blockPorts
 (allow network-bind (local ip "localhost:*"))
 ${blockPorts.map((p) => `(deny network-outbound (remote ip "localhost:${p}"))`).join("\n")}
 ; Files: nothing under home, /tmp or the system temp folders, except what is listed.
-(deny file-read* (subpath ${q(H)}) (subpath "/Volumes") (subpath ${q(TMP)}) (regex #"^/private/var/folders/[^/]+/[^/]+/T(/|$)"))
+(deny file-read* (subpath ${q(H)}) (subpath "/Volumes") (subpath ${q(TMP)})${denyPaths.map((p) => ` (subpath ${q(real(p))})`).join("")} (regex #"^/private/var/folders/[^/]+/[^/]+/T(/|$)"))
 ; xcrun (behind /usr/bin/git) keeps a cache file in the system temp folder.
 (allow file-read* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db"))
 (allow file-read-metadata (regex #"^/private/var/folders/[^/]+/[^/]+/T/?$"))

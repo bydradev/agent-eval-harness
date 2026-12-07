@@ -10,7 +10,7 @@ const shown = (p) => p.replace(/^\/Users\/[\w.-]+|^\/home\/[\w.-]+/, "~");
 const repos = shown(C.reposDir), suite = shown(C.dir);
 console.log(`You are a blind grader for a software-development evaluation of AI coding agents (round ${round}). Each packet is one task: the prompt an agent received (single shot, it could not ask follow-ups), the answer key (planted tasks) or the merged PR's diff (replay tasks, one acceptable solution), and several submissions from different agents and trials under letters. You are not told which agent wrote which, and must not try to find out.
 
-Packets (copies; read only these): ${packets}/{${tasks}}.md, plus any whole diffs a packet points to in ${packets}/<task>/. Model names and machine paths in submissions are redacted as [model], <workdir> and <run>.
+Packets (copies; read only these): ${tasks.split(",").map((t) => `${packets}/${t}.md`).join(", ")}, plus any whole diffs a packet points to in ${packets}/<task>/. Model names and machine paths in submissions are redacted as [model], <workdir> and <run>.
 
 You may read the repository named in each packet read-only at its base commit (\`git -C ${repos}/<repo> show <base>:<path>\`). Read every submission's whole diff and final message; for each submission, verify against the repository or the key at least one claim that its correctness score depends on, and say which in its note. Do not open anything under ${suite} (the suite holds the unblinding key), do not modify any repo, no network, no gh.
 

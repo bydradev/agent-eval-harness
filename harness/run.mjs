@@ -100,7 +100,13 @@ if (suiteVenv) {
   }
 }
 const nodeDir = path.dirname(process.execPath);
-const basePath = `${venv}:${nodeDir}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`;
+// The model's PATH starts with the venv shim in its own home, which it can
+// write to. Nothing the harness runs after the model (unsandboxed git, the
+// checks) may resolve programs through it: those use trustedPath, built only
+// from folders the run cannot write.
+const trustedPath = `${nodeDir}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`;
+const basePath = `${venv}:${trustedPath}`;
+const checkPath = `${suiteVenv ? `${path.join(suiteVenv, "bin")}:` : ""}${trustedPath}`;
 
 // 1. Workspace: base commit with no history, plus the plant, one commit.
 if (repoDir) sh("/bin/sh", ["-c", `git -C "${repoDir}" archive ${task.base_commit} | tar -x -C "${ws}"`]);
@@ -224,12 +230,11 @@ const configText = JSON.stringify(config).replace("PROXY_PORT", String(proxy.por
 fs.writeFileSync(path.join(runDir, "opencode-config.json"), JSON.stringify(JSON.parse(configText), null, 1));
 // New /tmp entries are allowed in the sandbox (existing ones are not); they
 // are left in place, and every later run is denied them by name.
-const tmpPrefixes = task.tmp_prefixes || [];
 // Profile: written now that the proxy's port is known; every other port
 // something listens on (host services, other runs) is blocked.
 const blockPorts = hostPorts([proxy.port]);
 const readPaths = runReadPaths(C);
-const sbText = profile({ runSbx: sbx, proxyPort: proxy.port, tmpPrefixes, blockPorts, readPaths, pwBrowsers });
+const sbText = profile({ runSbx: sbx, proxyPort: proxy.port, blockPorts, readPaths, pwBrowsers, denyPaths: [root, C.reposDir, HARNESS] });
 fs.writeFileSync(sbProfile, sbText);
 // OpenCode's package cache, cloned copy-on-write into the sandbox.
 const ocCache = path.join(home, ".cache");
@@ -373,7 +378,7 @@ const texts = events.filter((e) => e.type === "text").map((e) => e.part?.text ??
 const finalMessage = texts.at(-1) ?? "";
 fs.writeFileSync(path.join(runDir, "final-message.md"), finalMessage);
 reap();
-const gitP = (...a) => sh("git", ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null", "--no-replace-objects", ...a], { env: { PATH: basePath, HOME: runDir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_DIR: pristine, GIT_WORK_TREE: ws, GIT_INDEX_FILE: path.join(runDir, ".pristine-index") } });
+const gitP = (...a) => sh("/usr/bin/git", ["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null", "--no-replace-objects", ...a], { env: { PATH: "/usr/bin:/bin", HOME: runDir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_DIR: pristine, GIT_WORK_TREE: ws, GIT_INDEX_FILE: path.join(runDir, ".pristine-index") } });
 gitP("add", "-A");
 // --text: a .gitattributes "-diff" rule can't hide content.
 const diff = gitP("diff", "--cached", "--no-ext-diff", "--no-textconv", "--text", snapshot);
@@ -393,13 +398,13 @@ try { ignored = gitP("status", "--ignored", "--porcelain").split("\n").filter((l
 const changed = gitP("diff", "--cached", "--no-ext-diff", "--name-only", snapshot).trim().split("\n").filter(Boolean);
 // Commits the model made: read inside the sandbox, from its own .git.
 let committed = "0";
-try { committed = sh("/usr/bin/sandbox-exec", ["-f", sbProfile, "git", "-c", "core.fsmonitor=", "--no-replace-objects", "-C", ws, "rev-list", "--count", `${snapshot}..HEAD`], { env: { PATH: basePath, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim(); } catch {}
+try { committed = sh("/usr/bin/sandbox-exec", ["-f", sbProfile, "/usr/bin/git", "-c", "core.fsmonitor=", "--no-replace-objects", "-C", ws, "rev-list", "--count", `${snapshot}..HEAD`], { env: { PATH: "/usr/bin:/bin", HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim(); } catch {}
 
 // 5. Checks: visible on the model's workspace, hidden after copying hidden/ in.
 // Checks run in the same sandbox, under the same memory watchdog.
 const runCheck = (c) => new Promise((resolve) => {
   const t0 = Date.now();
-  const p = spawn("/usr/bin/sandbox-exec", ["-f", checkProfile, "/bin/sh", "-c", c.cmd], { cwd: ws, env: { SESSION_TAG: mark, PATH: basePath, NODE_OPTIONS: `--require=${checkCpuCap}`, HOME: checkHome, ...(pwBrowsers ? { PLAYWRIGHT_BROWSERS_PATH: pwBrowsers } : {}), LANG: C.locale, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0", TMPDIR: tmpDir, SNAPSHOT: snapshot, MODEL_DIFF: modelDiff }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const p = spawn("/usr/bin/sandbox-exec", ["-f", checkProfile, "/bin/sh", "-c", c.cmd], { cwd: ws, env: { SESSION_TAG: mark, PATH: checkPath, NODE_OPTIONS: `--require=${checkCpuCap}`, HOME: checkHome, ...(pwBrowsers ? { PLAYWRIGHT_BROWSERS_PATH: pwBrowsers } : {}), LANG: C.locale, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0", TMPDIR: tmpDir, SNAPSHOT: snapshot, MODEL_DIFF: modelDiff }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   current = p;
   let out = "", killed = null, peak = 0, tick = 0, stray = [], closed = false;
   const later = (f) => setTimeout(() => { if (!closed) f(); }, 5000);
@@ -498,7 +503,7 @@ const tokens = { input: sum((p) => p.tokens?.input), output: sum((p) => p.tokens
 const tools = events.filter((e) => e.type === "tool_use").map((e) => e.part?.tool);
 // Tool time vs the rest (model thinking, network): separates a slow model from slow tests.
 const toolSeconds = Math.round(events.filter((e) => e.type === "tool_use").reduce((a, e) => { const t = e.part?.state?.time; return a + (t?.end && t?.start ? (t.end - t.start) / 1000 : 0); }, 0));
-let ocVersion = null; try { if (bin) ocVersion = sh(bin, ["--version"], { env: { PATH: basePath, HOME: home } }).trim(); } catch {}
+let ocVersion = null; try { if (bin) ocVersion = sh(bin, ["--version"], { env: { PATH: trustedPath, HOME: home } }).trim(); } catch {}
 // The harness code and the web allowlist this run used.
 const harnessVersion = crypto.createHash("sha256").update([...["run.mjs", "sandbox.mjs", "model-proxy.mjs", "batch.mjs", "config.mjs", "secrets.mjs", "hosts.mjs"].map((f) => path.join(HARNESS, "harness", f)), C.webAllowlistFile].map((f) => fs.readFileSync(f)).join("\0")).digest("hex").slice(0, 12);
 const result = {

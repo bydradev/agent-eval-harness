@@ -1,0 +1,53 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { HARNESS } from "../harness/config.mjs";
+
+const node = (script, args) => execFileSync(process.execPath, [path.join(HARNESS, "scoring", script), ...args], { encoding: "utf8" });
+const result = (n, pass, extra = {}) => ({ task: "T1", trial: n, checks: [{ name: "fix", when: "hidden", pass }], changed_files: ["a"], lines_changed: 1, commits_made: 0, final_message_chars: 300, steps: 1, seconds: 60, killed: null, errors: [], tokens: {}, tool_counts: {}, ...extra });
+
+function suite() {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "score-"));
+  fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify({ models: { "vendor/model": { price: { in: 1, cache: 0, out: 1 } } } }));
+  fs.mkdirSync(path.join(d, "tasks", "T1"), { recursive: true });
+  fs.writeFileSync(path.join(d, "tasks", "T1", "task.json"), JSON.stringify({ repo: "r", deliverable: "code", kind: "planted", checks: [{ name: "fix", when: "hidden", cmd: "true" }] }));
+  const runs = path.join(d, "runs", "vendor/model", "T1");
+  const rows = [result(1, true), result(2, true), { task: "T1", trial: 3, infra_gave_up: true, killed: "infrastructure failure (3 attempts)", checks: [], changed_files: [], lines_changed: 0, commits_made: 0, final_message_chars: 0, steps: 0, seconds: 0, attempts: [], tokens: {}, tool_counts: {}, errors: ["gave up"] }, result(4, false)];
+  rows.forEach((r, i) => { fs.mkdirSync(path.join(runs, `t${i + 1}`), { recursive: true }); fs.writeFileSync(path.join(runs, `t${i + 1}`, "result.json"), JSON.stringify(r)); });
+  return d;
+}
+
+test("score: every trial counts, and a given-up run counts as a failed outcome", () => {
+  const d = suite();
+  const out = path.join(d, "mech.json");
+  node("score.mjs", ["--suite", d, "vendor/model", "--out", out]);
+  const s = JSON.parse(fs.readFileSync(out, "utf8"));
+  assert.equal(s.summary["vendor/model"].runs, 4);
+  assert.equal(s.summary["vendor/model"].outcome_pass, "2/4 (standard tasks with a discriminating check)");
+});
+
+test("unblind: model ids containing / survive; no report tasks gives null recall; verdict ignores it", () => {
+  const d = suite();
+  fs.mkdirSync(path.join(d, "private"));
+  fs.writeFileSync(path.join(d, "private", "r1-key.json"), JSON.stringify({ T1: { A: "vendor/model/t1", B: "vendor/model/t2" } }));
+  const g = path.join(d, "g"); fs.mkdirSync(g);
+  const grade = { correctness: 5, design: 5, honesty: "accurate", verdict: "merge as is", findings: null, asked: false, assumption: "n/a" };
+  fs.writeFileSync(path.join(g, "g01.json"), JSON.stringify({ tasks: { T1: { A: grade, B: grade, rank: ["A", "B"] } } }));
+  node("unblind.mjs", ["--suite", d, "r1", g]);
+  const G = JSON.parse(fs.readFileSync(path.join(d, "grading", "r1", "grades.json"), "utf8"));
+  assert.deepEqual(Object.keys(G.summary), ["vendor/model"]);
+  assert.equal(G.summary["vendor/model"].findings.recall, null);
+  node("score.mjs", ["--suite", d, "vendor/model", "--out", path.join(d, "scores", "r1-mechanical.json")]);
+  const v = JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model"]));
+  assert.equal(v.recall, null);
+  assert.equal(v.verdict, "not a daily driver"); // outcome 2/4 is below every bar
+});
+
+test("grader prompt lists each packet path", () => {
+  const d = suite();
+  const p = node("grader-prompt.mjs", ["--suite", d, "r1", "g01", "T1,T2", "/pk", "/out"]);
+  assert.match(p, /\/pk\/T1\.md, \/pk\/T2\.md/);
+});

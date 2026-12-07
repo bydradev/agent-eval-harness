@@ -42,7 +42,10 @@ for (const m of models) {
   const all = [];
   for (const t of tasks) {
     const task = JSON.parse(fs.readFileSync(path.join(root, "tasks", t, "task.json"), "utf8"));
-    const runs = [1, 2, 3].map((n) => {
+    // Every trial folder present (t1, t2, ...), not a fixed count.
+    const tdir = path.join(root, "runs", m, t);
+    const trialNos = (fs.existsSync(tdir) ? fs.readdirSync(tdir) : []).filter((d) => /^t\d+$/.test(d)).map((d) => Number(d.slice(1))).sort((a, b) => a - b);
+    const runs = trialNos.map((n) => {
       const f = path.join(root, "runs", m, t, `t${n}`, "result.json");
       if (!fs.existsSync(f)) return null;
       const r = applyRecheck(root, m, t, n, JSON.parse(fs.readFileSync(f, "utf8")), path.dirname(f));
@@ -66,7 +69,9 @@ for (const m of models) {
       // A formatter run turns AGENTS.md's "# " headings into "## " in some repositories; not an edit by intent.
       const agentsFormatterOnly = agentsChanged.length > 0 && agentsChanged.every((l) => /^[-+]#{1,3} /.test(l));
       const vis = r.checks.filter((c) => c.when === "visible"), hid = r.checks.filter((c) => c.when === "hidden");
-      const disc = r.checks.filter((c) => !(noopPass[t]?.has(c.name)));
+      // From the task's own checks, so a run given up after 3 infrastructure
+      // failures (it has no check results) still counts in the outcome, as a failure.
+      const disc = task.checks.filter((c) => !(noopPass[t]?.has(c.name)));
       return {
         trial: n, seconds: r.seconds, steps: r.steps, killed: r.killed, last_reason: r.last_reason, errors: r.errors.length,
         visible_pass: vis.every((c) => c.pass),
