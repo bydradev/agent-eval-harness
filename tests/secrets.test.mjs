@@ -43,5 +43,5 @@ test("each platform's keychain tool", () => {
 });
 
 test("dotenv parsing", () => {
-  assert.deepEqual(parseDotenv('A=1\nB="two words"\nexport C=3 # note\n#D=4\nbad line\n'), { A: "1", B: "two words", C: "3" });
+  assert.deepEqual(parseDotenv('A=1\nB="two words"\nexport C=3 # note\n#D=4\nbad line\nE="abc" # main key\nF=\'x#y\'\n'), { A: "1", B: "two words", C: "3", E: "abc", F: "x#y" });
 });

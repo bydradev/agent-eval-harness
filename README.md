@@ -55,8 +55,8 @@ Every script takes the suite with `--suite <dir>`, or from `EVAL_SUITE`.
 | `models.<id>` | `provider` (optional), `price` (`in`, `cache`, `out` in $/M tokens; optional `peak_hours_utc` billed 2x on weekdays, `factor`) |
 | `limits` | `max_rss_mb`, `heavy_rss_mb`, `max_minutes`, `check_minutes`, `cpu_cap` |
 | `heavy_repos` | Repositories whose checks start browsers: more memory, one run at a time |
-| `toolchain_read_paths` | Folders under your home a run may read (node, python installs). The Node running the harness is always allowed |
-| `python_venv` | A venv linked into each run's home (optional) |
+| `toolchain_read_paths` | Folders under your home a run may read (node, python installs). The `bin/` and `lib/node_modules` of the Node running the harness are always allowed |
+| `python_venv` | A venv linked into each run's home (optional; refused if it isn't a venv) |
 | `playwright_browsers` | Playwright's browser folder (optional) |
 | `locale` | `LANG` inside runs (default `en_US.UTF-8`) |
 | `web_allowlist` | A JSON file of allowed documentation hosts (default `harness/web-allowlist.json`) |
@@ -86,7 +86,7 @@ node harness/batch.mjs --suite <dir> <model[,model]> [trials] # every missing ru
 node harness/watch.mjs --suite <dir> <model[,model]>          # one line per finished run, beside a batch
 ```
 
-`batch.mjs` first checks that browsers launch inside the sandbox, then runs a one-line smoke test per model. After that it keeps to `JOBS` runs at once (default 2) and starts new runs only while enough memory is free. Touch `<suite>/runs/STOP` to let running jobs finish and start no more. Runs that never got a model answer are re-queued as infrastructure failures, not scored. Freeze OpenCode's model catalogue to `<suite>/cache/models-catalogue.json` before a batch, so every round sees the same model metadata.
+`batch.mjs` first checks that browsers launch inside the sandbox, then runs a one-line smoke test per model. After that it keeps to `JOBS` runs at once (default 2) and starts new runs only while enough memory is free. Touch `<suite>/runs/STOP` to let running jobs finish and start no more. Runs that never got a model answer are re-queued as infrastructure failures, not scored. Each `result.json` records the model calls that succeeded as `model_requests` (results from before the move call it `go_requests`). Freeze OpenCode's model catalogue to `<suite>/cache/models-catalogue.json` before a batch, so every round sees the same model metadata.
 
 ## Scoring and grading
 

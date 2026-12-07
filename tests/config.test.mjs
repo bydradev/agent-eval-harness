@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { suiteArgs, loadConfig, providerFor, tierOf, HARNESS } from "../harness/config.mjs";
+import { suiteArgs, loadConfig, providerFor, tierOf, runReadPaths, HARNESS } from "../harness/config.mjs";
 
 const tmpSuite = (config) => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "suite-"));
@@ -37,6 +37,21 @@ test("models route to their provider or the default", () => {
   assert.equal(tierOf(c, "T1"), "standard");
   const none = loadConfig(tmpSuite({ providers: { ex: P } }));
   assert.throws(() => providerFor(none, "m1"), /no provider/);
+});
+
+test("run read paths: Node's bin and lib/node_modules, never its whole prefix", () => {
+  const c = loadConfig(tmpSuite({ toolchain_read_paths: ["~/tools"] }));
+  const fake = fs.mkdtempSync(path.join(os.tmpdir(), "home-"));
+  fs.mkdirSync(path.join(fake, "bin")); fs.writeFileSync(path.join(fake, "bin", "node"), "");
+  const p = runReadPaths(c, path.join(fake, "bin", "node"));
+  const real = fs.realpathSync(fake);
+  assert.ok(p.includes(path.join(real, "bin")) && p.includes(path.join(real, "lib", "node_modules")));
+  assert.ok(!p.includes(real));
+  assert.ok(p.includes(path.join(os.homedir(), "tools")));
+});
+
+test("a configured venv that isn't one is refused", () => {
+  assert.throws(() => loadConfig(tmpSuite({ python_venv: "missing-venv" })), /not a venv/);
 });
 
 test("bad provider routes are refused", () => {

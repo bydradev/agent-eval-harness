@@ -28,7 +28,7 @@ const trials = Number(trialsArg || 3);
 // batch is passed on, except the API key variables the suite names (read by
 // run.mjs's harness side only; the model's environment is built from scratch).
 const keyVars = [...new Set(arms.filter((a) => !["oracle", "noop"].includes(a)).map((a) => providerFor(C, a).secret?.env).filter(Boolean))];
-const KEEP = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "MAX_RSS_MB", "BROWSER_RSS_MB", "CPU_CAP", "OCV", ...keyVars];
+const KEEP = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "MAX_RSS_MB", "BROWSER_RSS_MB", "CPU_CAP", ...keyVars];
 const childEnv = Object.fromEntries(KEEP.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
 const n = (k, d) => Number(process.env[k] ?? d);
 const JOBS = n("JOBS", 2), PER_ARM = n("PER_ARM", 2), GAP_S = n("GAP_S", 15);

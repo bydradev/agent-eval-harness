@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { startModelProxy, isModelRow } from "./model-proxy.mjs";
 import { profile, hostPorts, TMP } from "./sandbox.mjs";
-import { loadSuite, providerFor, HARNESS } from "./config.mjs";
+import { loadSuite, providerFor, runReadPaths, HARNESS } from "./config.mjs";
 import { resolveSecret } from "./secrets.mjs";
 import { CODE_HOSTS, SEARCH_HOSTS, HARNESS_HOSTS, reportableIgnored } from "./hosts.mjs";
 import crypto from "node:crypto";
@@ -24,7 +24,7 @@ const { suite: C, args } = loadSuite();
 const [taskId, model, trial] = args;
 if (!taskId || !model || !trial) throw new Error("usage: run.mjs --suite <dir> <task-id> <model> <trial>");
 const root = C.dir;
-const OCV = process.env.OCV || C.opencode.version;
+const OCV = C.opencode.version;
 const selfTest = ["oracle", "noop"].includes(model) || !!process.env.RECHECK;
 // The OpenCode binary is needed only for model runs (self-tests call no model).
 const bin = C.bin && fs.existsSync(C.bin) ? fs.realpathSync(C.bin) : null;
@@ -81,7 +81,7 @@ const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: "utf8",
 const suiteVenv = C.venv;
 const pyHome = path.join(home, ".local", "py");
 const venv = path.join(pyHome, "bin");
-if (suiteVenv && fs.existsSync(path.join(suiteVenv, "pyvenv.cfg"))) {
+if (suiteVenv) {
   const pyVer = fs.readdirSync(path.join(suiteVenv, "lib")).find((d) => d.startsWith("python"));
   fs.mkdirSync(venv, { recursive: true }); fs.mkdirSync(path.join(pyHome, "lib"), { recursive: true });
   fs.copyFileSync(path.join(suiteVenv, "pyvenv.cfg"), path.join(pyHome, "pyvenv.cfg"));
@@ -227,10 +227,7 @@ const tmpPrefixes = task.tmp_prefixes || [];
 // Profile: written now that the proxy's port is known; every other port
 // something listens on (host services, other runs) is blocked.
 const blockPorts = hostPorts([proxy.port]);
-// The Node install the harness itself runs on (on PATH in the run), plus the
-// suite's toolchains and venv.
-const nodeInstall = path.dirname(path.dirname(fs.realpathSync(process.execPath)));
-const readPaths = [nodeInstall, ...C.readPaths, ...(suiteVenv && fs.existsSync(suiteVenv) ? [suiteVenv] : [])];
+const readPaths = runReadPaths(C);
 const sbText = profile({ runSbx: sbx, proxyPort: proxy.port, tmpPrefixes, blockPorts, readPaths, pwBrowsers });
 fs.writeFileSync(sbProfile, sbText);
 // OpenCode's package cache, cloned copy-on-write into the sandbox.

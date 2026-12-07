@@ -43,9 +43,8 @@ export function parseDotenv(text) {
   for (const line of text.split(/\r?\n/)) {
     const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
     if (!m) continue;
-    let v = m[2];
-    if (/^(['"]).*\1$/.test(v)) v = v.slice(1, -1);
-    else v = v.replace(/\s+#.*$/, "");
+    const q = /^(['"])(.*?)\1\s*(#.*)?$/.exec(m[2]);
+    const v = q ? q[2] : m[2].replace(/\s+#.*$/, "");
     out[m[1]] = v;
   }
   return out;

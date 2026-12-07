@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { profile } from "./sandbox.mjs";
-import { loadSuite } from "./config.mjs";
+import { loadSuite, runReadPaths } from "./config.mjs";
 
 const { suite: C } = loadSuite();
 const root = C.dir;
@@ -31,7 +31,7 @@ console.log(await page.title());
 await browser.close(); server.close();
 `);
   const sb = path.join(sbx, "p.sb");
-  fs.writeFileSync(sb, profile({ runSbx: sbx, readPaths: C.readPaths, pwBrowsers: C.pwBrowsers }));
+  fs.writeFileSync(sb, profile({ runSbx: sbx, readPaths: runReadPaths(C), pwBrowsers: C.pwBrowsers }));
   const r = spawnSync("/usr/bin/sandbox-exec", ["-f", sb, process.execPath, "check.mjs"], { cwd: path.join(sbx, "app"), encoding: "utf8", timeout: 120000, env: { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: path.join(sbx, "app"), ...(C.pwBrowsers ? { PLAYWRIGHT_BROWSERS_PATH: C.pwBrowsers } : {}), TMPDIR: path.join(sbx, "app", "tmp") } });
   const ok = r.status === 0 && /sandbox-ok/.test(r.stdout);
   if (!ok) failed++;

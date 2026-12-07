@@ -7,8 +7,10 @@ export const SEARCH_HOSTS = /(^|\.)(duckduckgo\.com|bing\.com|google\.com|search
 export const HARNESS_HOSTS = new Set(["models.dev", "opencode.ai", "api.opencode.ai", "models.opencode.ai"]);
 
 // Gitignored files worth reporting: ones a check may read that the diff
-// doesn't show. Dependency folders, build output and tool caches are not,
-// at any depth (a nested pkg/__pycache__/x.pyc is noise too).
-const NOISE_DIRS = /(^|\/)(node_modules|\.venv|venv|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.hypothesis|\.next|\.turbo|\.cache|dist|build|coverage|test-results|playwright-report|blob-report|\.swc|\.eslintcache)(\/|$)/;
+// doesn't show. Dependency folders and tool caches are noise at any depth (a
+// nested pkg/__pycache__/x.pyc too); build output only at the top level, since
+// a nested build folder may be something a check imports.
+const CACHE_DIRS = /(^|\/)(node_modules|\.venv|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.hypothesis|\.turbo|\.swc)(\/|$)/;
+const TOP_DIRS = /^(venv|\.next|dist|build|coverage|test-results|playwright-report|blob-report|\.cache)(\/|$)/;
 const NOISE_FILES = /(^|\/)(\.DS_Store|[^/]*\.py[cod]|[^/]*\.tsbuildinfo|\.eslintcache)$/;
-export const reportableIgnored = (f) => !NOISE_DIRS.test(f) && !NOISE_FILES.test(f);
+export const reportableIgnored = (f) => !CACHE_DIRS.test(f) && !TOP_DIRS.test(f) && !NOISE_FILES.test(f);
