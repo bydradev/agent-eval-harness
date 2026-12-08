@@ -77,8 +77,8 @@ test("a browser preflight past its time limit is killed with its whole tree, eve
     // Time limit (4 s) plus the 10 s grace after SIGTERM, not the
     // preflight's own 2-minute launch limit.
     assert.ok(Date.now() - t0 < 30000, `took ${Date.now() - t0} ms`);
-    assert.notEqual(code, 0); // the browser check failed
-    assert.equal(running(), false);
+    assert.notEqual(code, 0, `batch exit code ${code}`); // the browser check failed
+    assert.equal(running(), false, `still running: ${(() => { try { return execFileSync("pgrep", ["-fl", `sleep ${mark}`], { encoding: "utf8" }); } catch { return ""; } })()}`);
     assert.deepEqual(fs.readdirSync("/private/tmp").filter((n) => !before.has(n) && /^[0-9a-f]{10}$/.test(n) && fs.existsSync(path.join("/private/tmp", n, "app", "node_modules", "playwright", "index.js"))), []);
   } finally { try { execFileSync("pkill", ["-9", "-f", `sleep ${mark}`]); } catch {} }
 });

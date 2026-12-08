@@ -82,7 +82,7 @@ const removeScratch = (p) => {
   if (!list) return;
   const dirs = (fs.existsSync(list) ? fs.readFileSync(list, "utf8") : "").split("\n").filter(Boolean);
   // Anything still working inside them (a detached browser or server) goes too.
-  if (dirs.length) killInRoots(dirs);
+  if (dirs.length && !killInRoots(dirs)) log(`startup cleanup incomplete: processes in ${dirs.join(", ")} may still run`);
   for (const d of dirs) { try { execFileSync("chmod", ["-R", "u+rwx", d], { stdio: "ignore" }); } catch {} fs.rmSync(d, { recursive: true, force: true }); }
   fs.rmSync(list, { force: true });
 };

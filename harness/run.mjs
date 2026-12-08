@@ -422,8 +422,8 @@ const intact0 = rootsOk();
 // a process of the model's that escaped reap() can't read or change the
 // copy, and file handles it kept open point at the original.
 const csbx = path.join(TMP, crypto.randomBytes(5).toString("hex"));
-fs.mkdirSync(csbx, { mode: 0o700 });
 noteRoot(csbx);
+fs.mkdirSync(csbx, { mode: 0o700 });
 const cws = path.join(csbx, path.basename(ws));
 scanRoots.push(csbx);
 // cp -R copies a symlink as a link (never what it points to); -c clones.
