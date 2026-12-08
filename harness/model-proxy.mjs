@@ -82,8 +82,17 @@ export function startModelProxy(key, { model = null, upstream, webHosts = [], to
     // Uncompressed, so the key can be found and removed from the response.
     headers["accept-encoding"] = "identity";
     const up = connect({ host: upstream.host, method: req.method, path: upstream.remote + url.slice(upstream.local.length), headers }, (u) => {
-      // The key removed from headers and body; the length may change with it.
-      const outHeaders = Object.fromEntries(Object.entries(u.headers).filter(([k]) => k !== "content-length").map(([k, v]) => [k, Array.isArray(v) ? v.map(hide) : hide(v)]));
+      // An encoded body can't be searched for the key: refused, never passed on
+      // (the request asked for "identity").
+      const enc = String(u.headers["content-encoding"] || "identity").toLowerCase();
+      if (enc !== "identity") {
+        u.resume();
+        log({ kind: "model", url, method: req.method, status: u.statusCode, started, error: `refused: encoded response (${enc})` });
+        if (!res.headersSent) res.writeHead(502); res.end("eval proxy: provider sent an encoded response\n"); return;
+      }
+      // The key removed from header names, values and the body; the length may
+      // change with it.
+      const outHeaders = Object.fromEntries(Object.entries(u.headers).filter(([k]) => k !== "content-length" && !(key && k.includes(key.toLowerCase()))).map(([k, v]) => [k, Array.isArray(v) ? v.map(hide) : hide(v)]));
       res.writeHead(u.statusCode, outHeaders);
       const body = u.pipe(redactor(key));
       // Logged when the response ends: a stream can fail after a 200 (an
@@ -97,7 +106,9 @@ export function startModelProxy(key, { model = null, upstream, webHosts = [], to
       // ended: false = the upstream dropped the stream; client_closed = the
       // client (OpenCode) hung up first, e.g. cancelling a call at exit.
       const finish = (extra) => { if (done) return; done = true; log({ kind: "model", url, method: req.method, status: u.statusCode, started, ...extra, ...(streamError ? { stream_error: streamError } : {}) }); };
-      u.on("end", () => finish({ ended: true }));
+      // On the scrubbed stream's end: its last bytes (held back while looking
+      // for a split key) may hold a final error event.
+      body.on("end", () => finish({ ended: true }));
       // An upstream that drops mid-stream: end the client's response too, so
       // OpenCode sees the failure at once instead of waiting on a dead stream.
       u.on("aborted", () => { finish({ ended: false }); res.destroy(); }); u.on("error", () => { finish({ ended: false }); res.destroy(); });

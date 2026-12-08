@@ -40,30 +40,42 @@ export const RANDOM_PORTS = (() => {
 })();
 
 // A private block of loopback ports for one run, outside the random-port
-// range: free when taken, and claimed with a lock so concurrent runs never
-// share one. The run's proxy listens on the first; the rest are the run's
-// own (EVAL_PORTS). release() frees the lock; a lock whose owner process has
-// gone is taken over.
+// range. Each port is claimed by its own lock file naming the owning process,
+// all under one allocation lock, so blocks of any size never overlap and a
+// lock is never half-written when another allocator reads it. A port is free
+// when no live process owns its lock and nothing listens on it (so a crashed
+// run's leftover servers keep theirs). release() removes only this process's
+// locks. The proxy listens on the first port; the rest are the run's own.
 const PORT_LOCKS = path.join(TMP, ".eval-port-locks");
-export function allocatePorts(size, { lo = 20000, hi = RANDOM_PORTS[0] } = {}) {
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+function underLock(fn) {
   fs.mkdirSync(PORT_LOCKS, { recursive: true, mode: 0o700 });
-  const slots = Math.floor((hi - lo) / size);
-  for (let tries = 0; tries < 200; tries++) {
-    const base = lo + Math.floor(Math.random() * slots) * size;
-    const lock = path.join(PORT_LOCKS, String(base));
-    try { fs.mkdirSync(lock); }
-    catch {
-      let owner = 0; try { owner = Number(fs.readFileSync(path.join(lock, "pid"), "utf8")); } catch {}
-      let alive = false; try { process.kill(owner, 0); alive = owner > 0; } catch {}
-      if (alive) continue;
-    }
-    fs.writeFileSync(path.join(lock, "pid"), String(process.pid));
-    const ports = Array.from({ length: size }, (_, i) => base + i);
-    const busy = new Set(hostPorts());
-    if (ports.some((p) => busy.has(p))) { fs.rmSync(lock, { recursive: true, force: true }); continue; }
-    return { ports, release: () => fs.rmSync(lock, { recursive: true, force: true }) };
+  const m = path.join(PORT_LOCKS, ".allocating");
+  for (let i = 0; ; i++) {
+    try { fs.mkdirSync(m); break; } catch {}
+    // An allocation takes milliseconds: a lock this old was left by a crash.
+    try { if (Date.now() - fs.statSync(m).mtimeMs > 10000) fs.rmSync(m, { recursive: true, force: true }); } catch {}
+    if (i > 400) throw new Error("port allocation lock busy");
+    pause(25);
   }
-  throw new Error("no free port block for the run");
+  try { return fn(); } finally { fs.rmSync(m, { recursive: true, force: true }); }
+}
+const owner = (port) => { try { return Number(fs.readFileSync(path.join(PORT_LOCKS, String(port)), "utf8")); } catch { return 0; } };
+const alive = (pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+export function allocatePorts(size, { lo = 20000, hi = RANDOM_PORTS[0], pid = process.pid } = {}) {
+  const ports = underLock(() => {
+    const busy = new Set(hostPorts());
+    const free = (p) => !busy.has(p) && !alive(owner(p));
+    for (let tries = 0; tries < 500; tries++) {
+      const base = lo + Math.floor(Math.random() * (hi - lo - size));
+      const block = Array.from({ length: size }, (_, i) => base + i);
+      if (!block.every(free)) continue;
+      for (const p of block) fs.writeFileSync(path.join(PORT_LOCKS, String(p)), String(pid));
+      return block;
+    }
+    throw new Error("no free port block for the run");
+  });
+  return { ports, release: () => underLock(() => { for (const p of ports) if (owner(p) === pid) fs.rmSync(path.join(PORT_LOCKS, String(p)), { force: true }); }) };
 }
 
 // readPaths: toolchains the run may read under the home folder (node,
@@ -121,6 +133,9 @@ ${pwBrowsers ? `; Playwright's links file names the repositories that use it.
 (allow file-write* (subpath ${q(runSbx)}) (subpath "/dev") (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db"))
 ${tmpPrefixes.flatMap((p) => tmpDirs.map((d) => `(allow file-read* file-write* (regex #"^${esc(d)}/${esc(p)}"))`)).join("\n")}
 ${tmpOld.length ? `(deny file-read* file-write* ${tmpOld.map((p) => `(subpath ${q(p)})`).join(" ")})` : ""}
+; Run and check folders are never reachable through a temp prefix, even
+; ones made later (only the run's own folder, allowed below).
+(deny file-read* file-write* (regex #"^/private/tmp/${"[0-9a-f]".repeat(10)}(/|$)"))
 (allow file-read* file-write* (subpath ${q(runSbx)}))
 `;
 }

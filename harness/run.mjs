@@ -349,6 +349,8 @@ const runOnce = (extra, text) => new Promise((resolve) => {
     if (mb > maxRssMb && !killed) { killed = `rss ${mb} MB > ${maxRssMb} MB`; killTree(p); reap(); later(() => { killTree(p, "SIGKILL"); reap(); }); }
   }, 1000);
   const timer = setTimeout(() => { killed = `timeout ${maxMinutes} min`; killTree(p); later(() => killTree(p, "SIGKILL")); }, Math.max(1000, maxMs + waitedMs - (Date.now() - started)));
+  // Exited in time: the limit no longer applies while its output drains.
+  p.on("exit", () => clearTimeout(timer));
   exited(p).then(({ code, signal }) => {
     closed = true; clearInterval(watch); clearTimeout(timer); current = null;
     // Reap anything the run left behind (dev servers, test watchers, opencode serve).
@@ -434,7 +436,8 @@ fs.writeFileSync(copyProfile, profileFor(csbx));
 // Files the repo's .gitignore hides from the diff but which checks still see.
 let ignored = [];
 if (intact) try { ignored = ignoredPaths(gitP("status", "--ignored", "--porcelain", "-z")); } catch {}
-const changed = intact ? gitP("diff", "--cached", "--no-ext-diff", "--name-only", snapshot).trim().split("\n").filter(Boolean) : [];
+// -z: names as they are (unquoted), so a non-ASCII path still matches.
+const changed = intact ? gitP("diff", "--cached", "--no-ext-diff", "--name-only", "-z", snapshot).split("\0").filter(Boolean) : [];
 // Commits the model made: read inside the sandbox, from its own .git.
 let committed = "0";
 if (intact) try { committed = sh("/usr/bin/sandbox-exec", ["-f", copyProfile, "/usr/bin/git", "-c", "core.fsmonitor=", "--no-replace-objects", "-C", cws, "rev-list", "--count", `${snapshot}..HEAD`], { env: { PATH: "/usr/bin:/bin", HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim(); } catch {}
@@ -457,6 +460,8 @@ const runCheck = (c) => new Promise((resolve) => {
     if (mb > maxRssMb && !killed) { killed = `rss ${mb} MB`; killTree(p); reap(); later(() => { killTree(p, "SIGKILL"); reap(); }); }
   }, 1000);
   const timer = setTimeout(() => { killed = `timeout ${C.limits.check_minutes} min`; killTree(p); later(() => killTree(p, "SIGKILL")); }, C.limits.check_minutes * 60 * 1000);
+  // Exited in time: the limit no longer applies while its output drains.
+  p.on("exit", () => clearTimeout(timer));
   exited(p).then(({ code }) => {
     closed = true; clearInterval(watch); clearTimeout(timer); current = null;
     for (const pid of tree(p.pid).pids) if (pid !== p.pid) { try { process.kill(pid, "SIGKILL"); } catch {} }

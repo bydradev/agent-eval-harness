@@ -56,7 +56,7 @@ export function loadConfig(dir) {
   const c = { ...DEFAULTS, ...raw, opencode: { ...DEFAULTS.opencode, ...raw.opencode }, limits: { ...DEFAULTS.limits, ...raw.limits } };
   for (const [id, p] of Object.entries(c.providers)) {
     for (const k of ["host", "local", "remote"]) if (typeof p[k] !== "string") throw new Error(`provider ${id}: "${k}" must be a string`);
-    if (p.routes !== undefined && !(Array.isArray(p.routes) && p.routes.every((r) => /^(GET|POST|PUT|PATCH|DELETE) [^\s]+$/.test(r)))) throw new Error(`provider ${id}: "routes" must be a list like "POST chat/completions"`);
+    if (p.routes !== undefined && !(Array.isArray(p.routes) && p.routes.every((r) => /^(GET|POST|PUT|PATCH|DELETE) [a-z0-9_-]+(\/[a-z0-9_-]+)*$/i.test(r)))) throw new Error(`provider ${id}: "routes" must be a list like "POST chat/completions" (plain path segments: no "..", "%", "//" or trailing "/")`);
     if (!p.local.startsWith("/") || !p.local.endsWith("/") || !p.remote.startsWith("/") || !p.remote.endsWith("/")) throw new Error(`provider ${id}: "local" and "remote" must start and end with "/"`);
   }
   if (c.default_provider && !c.providers[c.default_provider]) throw new Error(`default_provider "${c.default_provider}" is not in providers`);

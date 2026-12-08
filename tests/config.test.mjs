@@ -162,7 +162,46 @@ test("temp: a task's tmp_prefixes allow new entries with those names only, never
     assert.notEqual(sh(`cat ${before}`), 0);
     assert.notEqual(sh(`echo x > /tmp/other-${process.pid}`), 0);
     assert.throws(() => profile({ runSbx: own, hostListen: [], tmpPrefixes: ["a"] }));
+    // A prefix that matches harness folder names opens no folder made later.
+    const hexish = path.join(TMP, `abc${crypto.randomBytes(4).toString("hex").slice(0, 7)}`);
+    const sb2 = path.join(own, "p2.sb"); fs.writeFileSync(sb2, profile({ runSbx: own, hostListen: [], tmpPrefixes: ["abc"] }));
+    fs.mkdirSync(hexish); fs.writeFileSync(path.join(hexish, "hidden"), "answer");
+    try { assert.notEqual(spawnSync("/usr/bin/sandbox-exec", ["-f", sb2, "/bin/cat", path.join(hexish, "hidden")]).status, 0); }
+    finally { fs.rmSync(hexish, { recursive: true, force: true }); }
     // The system temp folder too (mktemp's default when TMPDIR is unset).
     assert.equal(sh(`d=$(env -u TMPDIR mktemp -d -t ${pre}) && echo x > $d/f && cat $d/f && rm -r $d`), 0);
   } finally { for (const n of fs.readdirSync(TMP).filter((n) => n.startsWith(pre) || n === `other-${process.pid}`)) fs.rmSync(path.join(TMP, n), { recursive: true, force: true }); fs.rmSync(own, { recursive: true, force: true }); }
+});
+
+test("port blocks of different sizes from concurrent allocators never overlap; a dead owner's ports are reused, a live one's never", async () => {
+  const { allocatePorts } = await import("../harness/sandbox.mjs");
+  const { fork } = await import("node:child_process");
+  // Four processes allocate at once from a narrow range, with mixed sizes.
+  const code = `import { allocatePorts } from ${JSON.stringify(path.join(HARNESS, "harness", "sandbox.mjs"))};
+    const b = allocatePorts(Number(process.argv[2]), { lo: 31000, hi: 31060 }); process.send(b.ports); process.on("message", () => { b.release(); process.exit(0); });`;
+  const f = path.join(os.tmpdir(), `alloc-${process.pid}.mjs`); fs.writeFileSync(f, code);
+  const kids = [3, 7, 5, 10].map((n) => fork(f, [String(n)]));
+  try {
+    const blocks = await Promise.all(kids.map((k) => new Promise((r) => k.once("message", r))));
+    const all = blocks.flat();
+    assert.equal(new Set(all).size, all.length, `overlap: ${JSON.stringify(blocks)}`);
+    // While they live, their ports are never handed out again.
+    for (let i = 0; i < 20; i++) { const x = allocatePorts(1, { lo: 31000, hi: 31060 }); assert.ok(!all.includes(x.ports[0])); x.release(); }
+  } finally { for (const k of kids) k.send("bye"); await Promise.all(kids.map((k) => new Promise((r) => k.once("exit", r)))); fs.rmSync(f, { force: true }); }
+  // A dead owner (pid 999999) leaves locks behind: its ports can be claimed again.
+  const dead = allocatePorts(5, { lo: 31200, hi: 31206, pid: 999999 });
+  const again = allocatePorts(5, { lo: 31200, hi: 31206 });
+  assert.deepEqual(again.ports, dead.ports);
+  dead.release(); // not its locks any more: leaves the new owner's in place
+  assert.throws(() => allocatePorts(5, { lo: 31200, hi: 31206 }), /no free port block/);
+  again.release();
+});
+
+test("custom provider routes must be plain paths", () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "routes-"));
+  const cfg = (routes) => fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify({ providers: { p: { host: "h", local: "/x/", remote: "/y/", routes } } }));
+  try {
+    cfg(["POST chat/completions", "GET models"]); assert.doesNotThrow(() => loadConfig(d));
+    for (const bad of ["POST ../admin", "POST a/%2e%2e/b", "POST a//b", "POST a/", "FETCH a"]) { cfg([bad]); assert.throws(() => loadConfig(d), /routes/, bad); }
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
