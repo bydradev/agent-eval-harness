@@ -53,12 +53,13 @@ test("a variant entry sends provider/model#variant, the proxy serves the base mo
     const m = fake.argv[fake.argv.indexOf("-m") + 1];
     assert.equal(m, "fake/m1#max");
     assert.equal(fake.model, "fake/m1");
-    // The base model is forwarded upstream (https://localhost:443, refused: no
-    // network), so the proxy answers 502 and logs the forwarded call.
-    assert.equal(fake.statusBase, 502, "the proxy forwards the base model id");
+    // The base model is forwarded upstream (https://localhost:443: normally
+    // refused, so 502; a local HTTPS service would answer instead) and the
+    // proxy logs the forwarded call.
+    assert.notEqual(fake.statusBase, 403, "the proxy forwards the base model id");
     const rows = fs.readFileSync(path.join(runDir, "proxy-log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
     // One call forwarded (an upstream error, no refusal), one refused as not the run's model.
-    assert.ok(rows.some((x) => x.kind === "model" && /chat\/completions/.test(x.url) && "error" in x && !x.result), JSON.stringify(rows));
+    assert.ok(rows.some((x) => x.kind === "model" && /chat\/completions/.test(x.url) && x.started && !x.result), JSON.stringify(rows));
     assert.ok(rows.some((x) => x.model === "m1-max" && /refused/.test(x.result)), JSON.stringify(rows));
     assert.equal(fake.statusName, 403, "the suite name is not a model the proxy serves");
     const r = JSON.parse(fs.readFileSync(path.join(runDir, "result.json"), "utf8"));

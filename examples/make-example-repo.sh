@@ -8,8 +8,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 # the same time each build their own). It must not exist yet: only the
 # default folder is ever deleted and rebuilt.
 if [ $# -gt 0 ]; then
-  [ -e "$1" ] && { echo "make-example-repo.sh: $1 already exists" >&2; exit 1; }
-  mkdir -p "$1"
+  # Plain mkdir claims the folder: it fails if it exists, even in a race.
+  mkdir -p "$(dirname "$1")"
+  mkdir "$1" 2>/dev/null || { echo "make-example-repo.sh: $1 already exists" >&2; exit 1; }
   repo=$(cd "$1" && pwd)
 else
   repo="$here/suite/repos/calc"
