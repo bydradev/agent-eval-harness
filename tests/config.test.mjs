@@ -226,3 +226,21 @@ test("the port allocation lock waits for a live holder and frees itself when the
     b.release();
   } finally { k.kill("SIGKILL"); fs.rmSync(f, { force: true }); }
 });
+
+test("a failed host-port scan stops the run instead of opening every host listener", async () => {
+  const { hostPorts } = await import("../harness/sandbox.mjs");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "lsof-"));
+  try {
+    let n = 0;
+    const fake = (body) => { const f = path.join(d, `lsof-${n++}`); fs.writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return f; };
+    assert.throws(() => hostPorts([], { lsof: fake("sleep 5"), timeout: 300 }), /could not list host listening ports/);
+    assert.throws(() => hostPorts([], { lsof: fake("exit 2") }), /could not list/);
+    assert.throws(() => hostPorts([], { lsof: path.join(d, "missing") }), /could not list/);
+    assert.deepEqual(hostPorts([], { lsof: fake("exit 1") }), []); // nothing listening
+    assert.deepEqual(hostPorts([], { lsof: fake("printf 'p1\\nf3\\nn127.0.0.1:4321\\n'") }), [4321]);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  // The real scan finds a listener this test opens.
+  const http = await import("node:http");
+  const srv = http.createServer().listen(0, "127.0.0.1"); await new Promise((r) => srv.once("listening", r));
+  try { assert.ok(hostPorts().includes(srv.address().port)); } finally { srv.close(); }
+});

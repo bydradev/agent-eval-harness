@@ -55,7 +55,19 @@ const mark = crypto.randomBytes(8).toString("hex");
 // The model API path on the proxy starts with this token: another run's
 // leftover process can't use this run's proxy.
 const proxyToken = crypto.randomBytes(8).toString("hex");
-fs.writeFileSync(sbxNote, sbx + "\n");
+// Every folder this run makes outside runDir is noted before it is made: in
+// sandbox-path.txt (the next run of this task removes leftovers) and, under
+// batch.mjs, in its EVAL_SCRATCH_LIST, so batch can remove them if this
+// process is killed outright.
+const noteRoot = (d) => { fs.appendFileSync(sbxNote, d + "\n"); if (process.env.EVAL_SCRATCH_LIST) fs.appendFileSync(process.env.EVAL_SCRATCH_LIST, d + "\n"); };
+// Tests can leave folders without permissions (chmod 000): restore them first.
+const removeRoots = () => {
+  const roots = fs.existsSync(sbxNote) ? fs.readFileSync(sbxNote, "utf8").split("\n").filter(Boolean) : [];
+  for (const d of roots) { try { execFileSync("chmod", ["-R", "u+rwx", d], { stdio: "ignore" }); } catch {} try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { console.error(`could not remove ${d}: ${e.message}`); } }
+  fs.rmSync(sbxNote, { force: true });
+};
+fs.writeFileSync(sbxNote, "");
+noteRoot(sbx);
 // A task with no repository (the smoke test) gets an empty project.
 const ws = path.join(sbx, task.repo || "project");
 const home = path.join(sbx, "home");
@@ -325,7 +337,7 @@ const rssOf = (pids) => { if (!pids.length) return 0; try { return Math.round(sh
 let current = null;
 const killTree = (p, sig = "SIGTERM") => { for (const pid of tree(p.pid).pids.reverse()) { try { process.kill(pid, sig); } catch {} try { process.kill(-pid, sig); } catch {} } };
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => {
-  if (current) { const c = current; killTree(c); reap(); setTimeout(() => { killTree(c, "SIGKILL"); reap(); process.exit(130); }, 3000); } else { reap(); process.exit(130); }
+  if (current) { const c = current; killTree(c); reap(); setTimeout(() => { killTree(c, "SIGKILL"); reap(); removeRoots(); process.exit(130); }, 3000); } else { reap(); removeRoots(); process.exit(130); }
 });
 // A crash in the harness still stops everything the run started.
 for (const ev of ["uncaughtException", "unhandledRejection"]) process.on(ev, (e) => { console.error(e); if (current) killTree(current, "SIGKILL"); reap(); process.exit(1); });
@@ -411,7 +423,7 @@ const intact0 = rootsOk();
 // copy, and file handles it kept open point at the original.
 const csbx = path.join(TMP, crypto.randomBytes(5).toString("hex"));
 fs.mkdirSync(csbx, { mode: 0o700 });
-fs.appendFileSync(sbxNote, csbx + "\n");
+noteRoot(csbx);
 const cws = path.join(csbx, path.basename(ws));
 scanRoots.push(csbx);
 // cp -R copies a symlink as a link (never what it points to); -c clones.
@@ -489,8 +501,8 @@ await proxy.close();
 let att = null;
 const startAttempt = () => {
   const dir = path.join(TMP, crypto.randomBytes(5).toString("hex"));
+  noteRoot(dir); scanRoots.push(dir);
   fs.mkdirSync(dir, { mode: 0o700 });
-  fs.appendFileSync(sbxNote, dir + "\n"); scanRoots.push(dir);
   const a = { dir, ws: path.join(dir, path.basename(cws)), home: path.join(dir, "home"), tmp: path.join(dir, "tmp"), prot: path.join(dir, "diff"), profile: path.join(runDir, "sandbox-checks.sb") };
   if (intact) sh("/bin/cp", ["-cR", cws, a.ws]); else fs.mkdirSync(a.ws);
   for (const d of [a.home, a.tmp, a.prot]) fs.mkdirSync(d);
@@ -587,11 +599,7 @@ reap();
 fs.rmSync(pristine, { recursive: true, force: true }); fs.rmSync(path.join(runDir, ".pristine-index"), { force: true });
 const db = path.join(home, "data", "opencode");
 if (rootsOk() && fs.existsSync(db)) sh("cp", ["-R", db, path.join(runDir, "opencode-data")]);
-// Tests can leave folders without permissions (chmod 000): restore them first,
-// or the removal fails and the run exits with an error after its result.
-for (const d of [sbx, csbx]) try { execFileSync("chmod", ["-R", "u+rwx", d], { stdio: "ignore" }); } catch {}
-for (const d of [sbx, csbx]) try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { console.error(`could not remove ${d}: ${e.message}`); }
-fs.rmSync(sbxNote, { force: true });
+removeRoots();
 console.log(`${model.padEnd(20)} ${taskId.padEnd(4)} t${trial} ${String(seconds).padStart(4)}s steps ${String(result.steps).padStart(3)} files ${changed.length} ${checks.map((c) => `${c.name}:${c.pass ? "ok" : "FAIL"}`).join(" ")}${result.killed ? " KILLED " + result.killed : ""} rss ${result.peak_rss_mb}MB${result.errors.length ? " ERR " + result.errors[0].slice(0, 120) : ""}`);
 // Idle keep-alive connections (model API, web) would hold the process open.
 process.exitCode = 0; setTimeout(() => process.exit(0), 100).unref();

@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { profile } from "./sandbox.mjs";
-import { exited, killTree } from "./proc.mjs";
+import { exited, killTree, killInRoots, running } from "./proc.mjs";
 import { loadSuite, runReadPaths } from "./config.mjs";
 
 const { suite: C } = loadSuite();
@@ -20,9 +20,12 @@ let failed = 0;
 // (browsers included, in whatever group they made) and so does the scratch
 // folder. Each scratch folder is also listed in EVAL_SCRATCH_LIST before it
 // is made, so batch.mjs can remove it if this process is killed outright.
+// A browser that left the tree (its parent gone) is still found by its
+// working folder, inside the launch's scratch folder.
 let current = null, scratch = null;
 const killGroup = (p) => { try { process.kill(-p.pid, "SIGKILL"); } catch {} };
-const stop = () => { if (current) { killTree(current.pid); killGroup(current); } if (scratch) fs.rmSync(scratch, { recursive: true, force: true }); process.exit(130); };
+const killLaunch = (p, dir) => { if (p && running(p)) { killTree(p.pid); killGroup(p); } if (dir) killInRoots([dir]); };
+const stop = () => { killLaunch(current, scratch); if (scratch) fs.rmSync(scratch, { recursive: true, force: true }); process.exit(130); };
 process.on("SIGTERM", stop); process.on("SIGINT", stop);
 for (const c of caches) {
   const sbx = path.join("/private/tmp", crypto.randomBytes(5).toString("hex"));
@@ -48,9 +51,9 @@ await browser.close(); server.close();
     current = p;
     let stdout = "", stderr = "";
     p.stdout.on("data", (d) => (stdout += d)); p.stderr.on("data", (d) => (stderr += d));
-    const t = setTimeout(() => { killTree(p.pid); killGroup(p); }, 120000);
+    const t = setTimeout(() => killLaunch(p, sbx), 120000);
     // Whatever the launch left (a browser) goes with its group.
-    exited(p).then(({ code }) => { clearTimeout(t); killTree(p.pid); killGroup(p); current = null; resolve({ status: code, stdout, stderr }); });
+    exited(p).then(({ code }) => { clearTimeout(t); killLaunch(p, sbx); current = null; resolve({ status: code, stdout, stderr }); });
   });
   const ok = r.status === 0 && /sandbox-ok/.test(r.stdout);
   if (!ok) failed++;

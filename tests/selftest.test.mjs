@@ -53,3 +53,27 @@ test("a detached process left by a check can't change a later check's hidden tes
   const r = runWith([{ name: "plant", when: "visible", cmd: evil }, { name: "mean-hidden", when: "hidden", cmd: "sleep 6 && node --test" }]);
   assert.equal(r.checks.find((c) => c.name === "mean-hidden").pass, false); // noop leaves the bug: the real hidden test fails
 });
+
+test("an interrupted run lists every folder it made for batch.mjs, and removes them itself", darwin, async () => {
+  const { spawn } = await import("node:child_process");
+  execFileSync(path.join(HARNESS, "examples", "make-example-repo.sh"), { stdio: "ignore" });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "intr-"));
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(suite, "eval.config.json"), "utf8"));
+    fs.writeFileSync(path.join(tmp, "eval.config.json"), JSON.stringify({ ...cfg, repos_dir: path.join(suite, "repos") }));
+    fs.cpSync(path.join(suite, "tasks", "E1"), path.join(tmp, "tasks", "E3"), { recursive: true });
+    const tf = path.join(tmp, "tasks", "E3", "task.json");
+    // A slow check: the run is interrupted while it runs.
+    fs.writeFileSync(tf, JSON.stringify({ ...JSON.parse(fs.readFileSync(tf, "utf8")), checks: [{ name: "slow", cmd: "sleep 60", when: "visible" }] }));
+    const list = path.join(tmp, "scratch.txt");
+    const p = spawn(process.execPath, [path.join(HARNESS, "harness", "run.mjs"), "--suite", tmp, "E3", "noop", "1"], { stdio: "ignore", env: { PATH: process.env.PATH, HOME: process.env.HOME, EVAL_SCRATCH_LIST: list } });
+    const listed = () => (fs.existsSync(list) ? fs.readFileSync(list, "utf8").split("\n").filter(Boolean) : []);
+    // Model folder, check copy, then the check attempt's folder.
+    for (let i = 0; i < 300 && listed().length < 3; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(listed().length >= 3, `listed: ${listed()}`);
+    await new Promise((r) => setTimeout(r, 500));
+    p.kill("SIGTERM");
+    await new Promise((r) => p.on("exit", r));
+    for (const d of listed()) assert.equal(fs.existsSync(d), false, `left behind: ${d}`);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});

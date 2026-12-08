@@ -22,11 +22,17 @@ const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
 const ancestors = (paths) => { const out = new Set(); for (let p of paths) { while ((p = path.dirname(p)) !== "/") out.add(p); } return [...out]; };
 
 // TCP ports something on this Mac listens on right now (except `keep`).
-export function hostPorts(keep = []) {
-  try {
-    const out = execFileSync("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fn"], { encoding: "utf8", timeout: 10000 });
-    return [...new Set([...out.matchAll(/^n.*:(\d+)$/gm)].map((m) => Number(m[1])))].filter((p) => !keep.includes(p)).sort((a, b) => a - b);
-  } catch { return []; }
+// Throws if the scan fails (timeout, lsof missing): an empty list would open
+// every host listener in the random-port range. lsof exits 1 with no output
+// when nothing listens.
+export function hostPorts(keep = [], { lsof = "lsof", timeout = 10000 } = {}) {
+  let out;
+  try { out = execFileSync(lsof, ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fn"], { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "ignore"] }); }
+  catch (e) {
+    if (e.status === 1 && !e.signal && !String(e.stdout || "").trim()) out = "";
+    else throw new Error(`could not list host listening ports (${e.signal || e.code || `exit ${e.status}`})`);
+  }
+  return [...new Set([...out.matchAll(/^n.*:(\d+)$/gm)].map((m) => Number(m[1])))].filter((p) => !keep.includes(p)).sort((a, b) => a - b);
 }
 
 // The per-user system temp folder (what mktemp uses when TMPDIR is unset).

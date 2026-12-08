@@ -30,3 +30,17 @@ export function killTree(rootPid) {
   for (let i = 0; i < 3; i++) { const d = descendants().filter((p) => !seen.has(p)); if (!d.length) break; signal([rootPid, ...d], "SIGSTOP"); d.forEach((p) => seen.add(p)); }
   signal([rootPid, ...seen], "SIGKILL");
 }
+
+// Processes whose working folder is inside one of roots: found even after
+// they detached and their parent died (reparented to launchd). (Their
+// environment can't be read from outside a sandbox, so it can't mark them.)
+export const pidsInRoots = (roots) => {
+  const inRoots = (d) => roots.some((r) => d === r || d.startsWith(r + "/"));
+  let out = "";
+  try { out = execFileSync("lsof", ["-a", "-d", "cwd", "-Fpn", "-w"], { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] }); } catch (e) { out = String(e.stdout || ""); }
+  return [...out.matchAll(/^p(\d+)\n(?:f[^\n]*\n)?n(.*)$/gm)].filter((m) => inRoots(m[2])).map((m) => Number(m[1])).filter((p) => p !== process.pid);
+};
+export const killInRoots = (roots) => { for (const p of pidsInRoots(roots)) { try { process.kill(p, "SIGKILL"); } catch {} } };
+// A child's pid (and group) can be signalled only while it runs: after it
+// exits the number may belong to another process.
+export const running = (child) => child.exitCode === null && child.signalCode === null;

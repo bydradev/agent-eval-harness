@@ -82,3 +82,28 @@ test("a browser preflight past its time limit is killed with its whole tree, eve
     assert.deepEqual(fs.readdirSync("/private/tmp").filter((n) => !before.has(n) && /^[0-9a-f]{10}$/.test(n) && fs.existsSync(path.join("/private/tmp", n, "app", "node_modules", "playwright", "index.js"))), []);
   } finally { try { execFileSync("pkill", ["-9", "-f", `sleep ${mark}`]); } catch {} }
 });
+
+test("an interrupted browser preflight also kills a browser that left its process tree", { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" }, async (t) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "borph-"));
+  t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(d, "eval.config.json"), "{}");
+  const pw = path.join(d, "cache", "node_modules", "fake", "node_modules", "playwright");
+  fs.mkdirSync(pw, { recursive: true });
+  const mark = `63.${process.pid}`;
+  fs.writeFileSync(path.join(pw, "package.json"), JSON.stringify({ name: "playwright", type: "module", main: "index.js" }));
+  // A short-lived helper starts the fake browser in a new process group and
+  // exits: the browser is reparented to launchd, outside the launch's tree and
+  // group.
+  const helper = `require("child_process").spawn("/bin/sleep", ["${mark}"], { detached: true, stdio: "ignore" }).unref()`;
+  fs.writeFileSync(path.join(pw, "index.js"), `import { spawnSync } from "node:child_process"; export const chromium = { launch: () => { spawnSync(process.execPath, ["-e", ${JSON.stringify(helper)}], { stdio: "ignore" }); return new Promise(() => {}); } };`);
+  const b = spawn(process.execPath, [path.join(HARNESS, "harness", "browser-check.mjs"), "--suite", d], { stdio: "ignore" });
+  const ppid = () => { try { return Number(execFileSync("/bin/ps", ["-o", "ppid=", "-p", execFileSync("pgrep", ["-f", `sleep ${mark}`], { encoding: "utf8" }).trim().split("\n")[0]], { encoding: "utf8" }).trim()); } catch { return 0; } };
+  for (let i = 0; i < 100 && ppid() !== 1; i++) await new Promise((r) => setTimeout(r, 100));
+  try {
+    assert.equal(ppid(), 1, "the fake browser was orphaned");
+    b.kill("SIGTERM");
+    await new Promise((r) => b.on("exit", r));
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(ppid(), 0, "the orphaned browser is gone");
+  } finally { try { execFileSync("pkill", ["-9", "-f", `sleep ${mark}`]); } catch {} }
+});

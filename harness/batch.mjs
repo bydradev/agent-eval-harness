@@ -18,7 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { loadSuite, providerFor, HARNESS } from "./config.mjs";
-import { exited, killTree } from "./proc.mjs";
+import { exited, killTree, killInRoots } from "./proc.mjs";
 
 const { suite: C, args } = loadSuite();
 const [modelsArg, trialsArg] = args;
@@ -79,7 +79,12 @@ const TMP_LISTS = fs.mkdtempSync(path.join(os.tmpdir(), "eval-batch-"));
 process.on("exit", () => fs.rmSync(TMP_LISTS, { recursive: true, force: true }));
 const removeScratch = (p) => {
   const list = scratchLists.get(p);
-  if (list) { for (const d of (fs.existsSync(list) ? fs.readFileSync(list, "utf8") : "").split("\n").filter(Boolean)) fs.rmSync(d, { recursive: true, force: true }); fs.rmSync(list, { force: true }); }
+  if (!list) return;
+  const dirs = (fs.existsSync(list) ? fs.readFileSync(list, "utf8") : "").split("\n").filter(Boolean);
+  // Anything still working inside them (a detached browser or server) goes too.
+  if (dirs.length) killInRoots(dirs);
+  for (const d of dirs) { try { execFileSync("chmod", ["-R", "u+rwx", d], { stdio: "ignore" }); } catch {} fs.rmSync(d, { recursive: true, force: true }); }
+  fs.rmSync(list, { force: true });
 };
 // Only while it runs: after it exits its pid may belong to something else.
 const killStartup = (p) => { if (p.exitCode === null && p.signalCode === null) killTree(p.pid); removeScratch(p); };
