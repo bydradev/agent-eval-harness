@@ -58,7 +58,7 @@ test("an interrupted run lists every folder it made for batch.mjs, and removes t
   const { spawn } = await import("node:child_process");
   execFileSync(path.join(HARNESS, "examples", "make-example-repo.sh"), { stdio: "ignore" });
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "intr-"));
-  let p = null, gone = null;
+  let p = null, gone = null, stop = async () => {};
   try {
     const cfg = JSON.parse(fs.readFileSync(path.join(suite, "eval.config.json"), "utf8"));
     fs.writeFileSync(path.join(tmp, "eval.config.json"), JSON.stringify({ ...cfg, repos_dir: path.join(suite, "repos") }));
@@ -69,17 +69,23 @@ test("an interrupted run lists every folder it made for batch.mjs, and removes t
     const list = path.join(tmp, "scratch.txt");
     p = spawn(process.execPath, [path.join(HARNESS, "harness", "run.mjs"), "--suite", tmp, "E3", "noop", "1"], { stdio: "ignore", env: { PATH: process.env.PATH, HOME: process.env.HOME, EVAL_SCRATCH_LIST: list } });
     gone = new Promise((r) => p.on("exit", r));
+    // SIGTERM, then SIGKILL after 8 s; returns once the run has exited.
+    stop = async () => {
+      if (p.exitCode !== null || p.signalCode !== null) return;
+      p.kill("SIGTERM");
+      if (await Promise.race([gone.then(() => true), new Promise((r) => setTimeout(() => r(false), 8000))])) return;
+      p.kill("SIGKILL"); await gone;
+    };
     const listed = () => (fs.existsSync(list) ? fs.readFileSync(list, "utf8").split("\n").filter(Boolean) : []);
     // Model folder, check copy, then the check attempt's folder.
     for (let i = 0; i < 300 && listed().length < 3; i++) await new Promise((r) => setTimeout(r, 100));
     assert.ok(listed().length >= 3, `listed: ${listed()}`);
     await new Promise((r) => setTimeout(r, 500));
-    p.kill("SIGTERM");
-    await gone;
+    await stop();
     for (const d of listed()) assert.equal(fs.existsSync(d), false, `left behind: ${d}`);
   } finally {
     // A failed assertion above leaves the run going: stop it before removing its suite.
-    if (p && p.exitCode === null && p.signalCode === null) { p.kill("SIGTERM"); await Promise.race([gone, new Promise((r) => setTimeout(r, 8000))]); if (p.exitCode === null && p.signalCode === null) p.kill("SIGKILL"); }
+    await stop();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

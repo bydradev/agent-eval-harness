@@ -24,7 +24,7 @@ test("a failed working-folder scan is reported, not taken as no processes", asyn
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "cwdscan-"));
   try {
     const fake = (name, body) => { const f = path.join(d, name); fs.writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return f; };
-    const slow = fake("slow", "printf 'p1\\nfcwd\\nn/x\\n'; sleep 5");
+    const slow = fake("slow", "printf 'p1\\nfcwd\\nn/x\\n'; exec sleep 5");
     assert.throws(() => pidsInRoots(["/x"], { lsof: slow, timeout: 300 }), /could not list/);
     assert.equal(killInRoots(["/x"], { lsof: slow, timeout: 300 }), false);
     assert.throws(() => pidsInRoots(["/x"], { lsof: fake("err", "exit 2") }), /could not list/);
