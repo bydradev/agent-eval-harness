@@ -28,6 +28,10 @@ if (!taskId || !model || !trial) throw new Error("usage: run.mjs --suite <dir> <
 const root = C.dir;
 const OCV = C.opencode.version;
 const selfTest = ["oracle", "noop"].includes(model) || !!process.env.RECHECK;
+// The provider's model id and effort variant for this suite model name (runs
+// and results keep the name). Checked here, before anything is touched: a bad
+// variant must not cost an existing run's evidence.
+const { id: modelId, variant } = selfTest ? { id: model, variant: null } : resolveModel(C, model);
 // The OpenCode binary is needed only for model runs (self-tests call no model).
 const bin = C.bin && fs.existsSync(C.bin) ? fs.realpathSync(C.bin) : null;
 if (!bin && !selfTest) throw new Error(`OpenCode binary not found: set opencode.bin in ${path.join(root, "eval.config.json")}`);
@@ -180,9 +184,6 @@ const rule = (action, resource, effect) => ({ action, resource, effect });
 // Provider per model (eval.config.json): its OpenCode provider ID, where its
 // key is kept (read by the harness only) and the proxy route.
 const upstream = selfTest ? { id: "selftest", host: "invalid.", local: "/selftest/v1/", remote: "/" } : providerFor(C, model);
-// The provider's model id and effort variant for this suite model name (runs
-// and results keep the name).
-const { id: modelId, variant } = selfTest ? { id: model, variant: null } : resolveModel(C, model);
 const provider = upstream.id;
 const config = {
   $schema: "https://opencode.ai/config.json",
