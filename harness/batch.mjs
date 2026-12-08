@@ -17,7 +17,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { loadSuite, providerFor, HARNESS } from "./config.mjs";
+import { loadSuite, providerFor, resolveModel, HARNESS } from "./config.mjs";
 import { exited, killTree, killInRoots } from "./proc.mjs";
 
 const { suite: C, args } = loadSuite();
@@ -30,6 +30,8 @@ const trials = Number(trialsArg || 3);
 // batch is passed on, except the API key variables the suite names (read by
 // run.mjs's harness side only; the model's environment is built from scratch).
 const keyVars = [...new Set(arms.filter((a) => !["oracle", "noop"].includes(a)).map((a) => providerFor(C, a).secret?.env).filter(Boolean))];
+// A bad effort variant fails here, before the smoke test or any run.
+const resolved = Object.fromEntries(arms.map((a) => [a, ["oracle", "noop"].includes(a) ? { id: a, variant: null } : resolveModel(C, a)]));
 const KEEP = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "MAX_RSS_MB", "BROWSER_RSS_MB", "CPU_CAP", ...keyVars];
 const childEnv = Object.fromEntries(KEEP.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
 const n = (k, d) => Number(process.env[k] ?? d);
@@ -156,7 +158,7 @@ const start = (job) => {
       log(`giving up on ${job.c} ${job.a} t${job.t}`);
       const d = path.join(runs, job.a, job.c, `t${job.t}`);
       fs.mkdirSync(d, { recursive: true });
-      fs.writeFileSync(path.join(d, "result.json"), JSON.stringify({ task: job.c, model: job.a, trial: job.t, infra_gave_up: true, killed: "infrastructure failure (3 attempts)", checks: [], changed_files: [], lines_changed: 0, commits_made: 0, final_message_chars: 0, steps: 0, seconds: 0, attempts: [], tokens: {}, tool_counts: {}, errors: ["gave up after 3 infrastructure failures"] }, null, 1));
+      fs.writeFileSync(path.join(d, "result.json"), JSON.stringify({ task: job.c, model: job.a, model_id: resolved[job.a].id, variant: resolved[job.a].variant, trial: job.t, infra_gave_up: true, killed: "infrastructure failure (3 attempts)", checks: [], changed_files: [], lines_changed: 0, commits_made: 0, final_message_chars: 0, steps: 0, seconds: 0, attempts: [], tokens: {}, tool_counts: {}, errors: ["gave up after 3 infrastructure failures"] }, null, 1));
       fs.writeFileSync(path.join(d, "final-message.md"), "");
     } }
   });

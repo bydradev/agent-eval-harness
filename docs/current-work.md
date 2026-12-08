@@ -12,8 +12,10 @@ Nothing.
 
 ## Done
 
+- 2026-12-08: #12, run a model at a chosen effort variant (`models.<id>.model`
+  and `.variant`), in #13. Variants are checked against the frozen catalogue.
 - 2026-12-08: #9, the sandbox and proxy gaps from the fresh-eyes review,
-  closed in #11. Suites must now start servers on `PORT` / `EVAL_PORTS`
+  merged in #11 as `df0cac7`. Suites must now start servers on `PORT` / `EVAL_PORTS`
   rather than fixed ports, and list temp names their code hard-codes in
   `tmp_prefixes`. Check that each new OpenCode version still starts under
   the profile before a batch.

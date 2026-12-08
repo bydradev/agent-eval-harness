@@ -67,16 +67,17 @@ test("a browser preflight past its time limit is killed with its whole tree, eve
   const stuck = path.join(d, "stuck.mjs");
   fs.writeFileSync(stuck, `import { spawn } from "node:child_process"; process.on("SIGTERM", () => {}); spawn(process.execPath, [${JSON.stringify(path.join(HARNESS, "harness", "browser-check.mjs"))}, ...process.argv.slice(2)], { stdio: "inherit" });`);
   const before = new Set(fs.readdirSync("/private/tmp"));
-  const b = spawn(process.execPath, [path.join(HARNESS, "harness", "batch.mjs"), "--suite", d, "noop", "1"], { env: { ...process.env, EVAL_BROWSER_CHECK: stuck, EVAL_STARTUP_TIMEOUT_MS: "4000" }, stdio: "ignore" });
+  const b = spawn(process.execPath, [path.join(HARNESS, "harness", "batch.mjs"), "--suite", d, "noop", "1"], { env: { ...process.env, EVAL_BROWSER_CHECK: stuck, EVAL_STARTUP_TIMEOUT_MS: "20000" }, stdio: "ignore" });
   const running = () => { try { return execFileSync("pgrep", ["-f", `sleep ${mark}`], { encoding: "utf8" }).trim() !== ""; } catch { return false; } };
   for (let i = 0; i < 600 && !running(); i++) await new Promise((r) => setTimeout(r, 100)); // sandbox start is slow under load
   assert.ok(running(), "the fake browser started");
   const t0 = Date.now();
   const code = await new Promise((r) => b.on("exit", (c) => r(c)));
   try {
-    // Time limit (4 s) plus the 10 s grace after SIGTERM, not the
-    // preflight's own 2-minute launch limit.
-    assert.ok(Date.now() - t0 < 30000, `took ${Date.now() - t0} ms`);
+    // The time limit (20 s, long enough for a slow sandbox start to launch the
+    // browser first) plus the 10 s grace after SIGTERM, not the preflight's own
+    // 2-minute launch limit.
+    assert.ok(Date.now() - t0 < 45000, `took ${Date.now() - t0} ms`);
     assert.notEqual(code, 0, `batch exit code ${code}`); // the browser check failed
     assert.equal(running(), false, `still running: ${(() => { try { return execFileSync("pgrep", ["-fl", `sleep ${mark}`], { encoding: "utf8" }); } catch { return ""; } })()}`);
     assert.deepEqual(fs.readdirSync("/private/tmp").filter((n) => !before.has(n) && /^[0-9a-f]{10}$/.test(n) && fs.existsSync(path.join("/private/tmp", n, "app", "node_modules", "playwright", "index.js"))), []);

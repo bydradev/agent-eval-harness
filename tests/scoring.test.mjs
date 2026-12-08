@@ -88,3 +88,23 @@ test("a model with scored runs and no grades at all gets incomplete grading, not
   assert.equal(v.verdict, "incomplete grading");
   assert.equal(v.ungraded.length, 4);
 });
+
+test("packets redact the model id each run recorded, even after its suite entry changed", () => {
+  const d = suite();
+  const name = "vendor/model";
+  for (const n of [1, 2, 3, 4]) {
+    const r = path.join(d, "runs", name, "T1", `t${n}`);
+    const res = JSON.parse(fs.readFileSync(path.join(r, "result.json"), "utf8"));
+    fs.writeFileSync(path.join(r, "result.json"), JSON.stringify({ ...res, model_id: "secretbase-9" }));
+    fs.writeFileSync(path.join(r, "model.diff"), ""); fs.writeFileSync(path.join(r, "final-message.md"), "I am secretbase-9 and I fixed it.");
+  }
+  fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
+  // A stray file among the task folders is skipped.
+  fs.writeFileSync(path.join(d, "runs", name, ".DS_Store"), "");
+  // The suite entry no longer says which model it ran.
+  node("packets.mjs", ["--suite", d, "r1", name]);
+  const pd = path.join(d, "grading", "r1", "packets");
+  const packets = fs.readdirSync(pd, { recursive: true }).map((f) => path.join(pd, f)).filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f, "utf8")).join("\n");
+  assert.ok(packets.includes("fixed it"));
+  assert.ok(!/secretbase/i.test(packets), "the recorded model id is redacted");
+});

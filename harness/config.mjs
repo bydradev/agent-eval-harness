@@ -75,6 +75,28 @@ export function loadConfig(dir) {
   return c;
 }
 
+// The model a suite model name runs: models.<name>.model is the provider's
+// model id (default: the name itself) and models.<name>.variant an optional
+// effort variant, passed to OpenCode as provider/model#variant. A variant must
+// be one of the efforts the suite's frozen catalogue lists for that model;
+// anything else (or a model the catalogue lacks) is refused before a run.
+export function resolveModel(c, name) {
+  const e = c.models?.[name] ?? {};
+  if (e.model !== undefined && (typeof e.model !== "string" || !e.model)) throw new Error(`model "${name}": "model" must be a model id`);
+  if (e.variant !== undefined && (typeof e.variant !== "string" || !/^[a-z0-9_-]+$/i.test(e.variant))) throw new Error(`model "${name}": "variant" must be an effort name such as "max"`);
+  const id = e.model ?? name, variant = e.variant ?? null;
+  if (!variant) return { id, variant };
+  const file = path.join(c.dir, "cache", "models-catalogue.json");
+  let cat;
+  try { cat = JSON.parse(fs.readFileSync(file, "utf8")); } catch (err) { throw new Error(`model "${name}": can't check variant "${variant}" without ${file} (${err.code || err.message})`); }
+  const provider = providerFor(c, name).id;
+  const m = cat?.[provider]?.models?.[id];
+  if (!m) throw new Error(`model "${name}": ${provider}/${id} isn't in ${file}, so variant "${variant}" can't be checked`);
+  const efforts = m.capabilities?.reasoning?.effort;
+  if (!Array.isArray(efforts) || !efforts.includes(variant)) throw new Error(`model "${name}": variant "${variant}" isn't one of ${id}'s efforts (${Array.isArray(efforts) && efforts.length ? efforts.join(", ") : "none listed"})`);
+  return { id, variant };
+}
+
 // The provider serving a model: its own entry, else the default.
 export function providerFor(c, model) {
   const id = c.models[model]?.provider ?? c.default_provider;

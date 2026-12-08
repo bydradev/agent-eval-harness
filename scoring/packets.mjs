@@ -18,7 +18,9 @@ const [round, ms, tr] = args;
 if (!ms) throw new Error("usage: packets.mjs --suite <dir> <round> <model[,model]> [trials, default: all present]");
 // Default: every trial folder present (t1, t2, ...), as score.mjs scores them.
 const models = ms.split(","), only = tr ? new Set(tr.split(",").map(Number)) : null;
-const trialsOf = (m, t) => { const d = path.join(root, "runs", m, t); return (fs.existsSync(d) ? fs.readdirSync(d) : []).filter((x) => /^t\d+$/.test(x)).map((x) => Number(x.slice(1))).filter((n) => !only || only.has(n)).sort((a, b) => a - b); };
+// Only folders count (a stray file such as .DS_Store isn't a task or a trial).
+const isDir = (d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };
+const trialsOf = (m, t) => { const d = path.join(root, "runs", m, t); return (isDir(d) ? fs.readdirSync(d) : []).filter((x) => /^t\d+$/.test(x)).map((x) => Number(x.slice(1))).filter((n) => !only || only.has(n)).sort((a, b) => a - b); };
 const out = path.join(root, "grading", round);
 fs.mkdirSync(path.join(out, "packets"), { recursive: true });
 const cap = (s, n, what) => (s.length > n ? `${s.slice(0, n)}\n[... ${what} cut at ${n} of ${s.length} characters]` : s);
@@ -29,11 +31,18 @@ const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
 // (e.g. "Acme Coder 2 Flash"), with any version/size words after
 // the family. Words like "claude" also occur in the repos' own code, so they
 // aren't on the list.
-const catalogueNames = (() => { try { const j = JSON.parse(fs.readFileSync(path.join(root, "cache", "models-catalogue.json"), "utf8")); const out = []; const walk = (o) => { if (o && typeof o === "object") { if (typeof o.id === "string" && models.includes(o.id) && typeof o.name === "string") out.push(o.name); for (const v of Object.values(o)) walk(v); } }; walk(j); return out; } catch { return []; } })();
+// A suite name can stand for another model id at an effort variant
+// (models.<name>.model): both are redacted, and catalogue names come from the ids.
+// The ids each run recorded (result.json model_id) count too: the entry may
+// have been changed or removed since.
+const recordedIds = models.flatMap((m) => { const md = path.join(root, "runs", m); return (fs.existsSync(md) ? fs.readdirSync(md) : []).flatMap((t) => trialsOf(m, t).map((n) => { try { return JSON.parse(read(path.join(md, t, `t${n}`, "result.json"))).model_id; } catch { return null; } })); }).filter((x) => typeof x === "string" && x);
+const modelIds = [...new Set([...models.map((m) => C.models?.[m]?.model ?? m), ...recordedIds])];
+const blindNames = [...new Set([...models, ...modelIds])];
+const catalogueNames = (() => { try { const j = JSON.parse(fs.readFileSync(path.join(root, "cache", "models-catalogue.json"), "utf8")); const out = []; const walk = (o) => { if (o && typeof o === "object") { if (typeof o.id === "string" && modelIds.includes(o.id) && typeof o.name === "string") out.push(o.name); for (const v of Object.values(o)) walk(v); } }; walk(j); return out; } catch { return []; } })();
 const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const families = [...new Set(models.map((m) => m.split("-")[0]))].filter((w) => w.length >= 3);
+const families = [...new Set(blindNames.map((m) => m.split("-")[0]))].filter((w) => w.length >= 3);
 const MODEL_RE = new RegExp([
-  ...[...new Set([...models, ...catalogueNames])].sort((a, b) => b.length - a.length).map((w) => esc(w).replace(/[- ]/g, "[\\s_-]*")),
+  ...[...new Set([...blindNames, ...catalogueNames])].sort((a, b) => b.length - a.length).map((w) => esc(w).replace(/[- ]/g, "[\\s_-]*")),
   ...families.map((f) => `${esc(f)}(?:[\\s_-]*(?:[a-z]?\\d+(?:\\.\\d+)*[a-z]?|flash|pro|mini|max|turbo|lite|chat|reasoner|coder|instruct|preview|thinking))*`),
 ].join("|"), "gi");
 const paths = (s) => s.replace(/\/private\/tmp\/[0-9a-f]{10}\//g, "<workdir>/").replace(/\/(private\/)?tmp\/[0-9a-f]{10}\b/g, "<workdir>")
