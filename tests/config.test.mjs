@@ -65,7 +65,7 @@ test("no private repository names or user paths in the harness code", () => {
 
 test("sandbox profile denies the suite, repositories and harness, even outside home", async () => {
   const { profile } = await import("../harness/sandbox.mjs");
-  const p = profile({ runSbx: "/private/tmp/0123456789", blockPorts: [], denyPaths: ["/Users/Shared/suite", "/opt/repos"] });
+  const p = profile({ runSbx: "/private/tmp/0123456789", hostListen: [], denyPaths: ["/Users/Shared/suite", "/opt/repos"] });
   assert.match(p, /\(deny file-read\* [^\n]*\(subpath "\/Users\/Shared\/suite"\)[^\n]*\(subpath "\/opt\/repos"\)/);
 });
 
@@ -88,7 +88,7 @@ test("a run's sandbox can't read or write the checks' copy made after it", { ski
   const { execFileSync, spawnSync } = await import("node:child_process");
   const crypto = await import("node:crypto");
   const own = path.join(TMP, crypto.randomBytes(5).toString("hex")); fs.mkdirSync(own);
-  const sb = path.join(own, "p.sb"); fs.writeFileSync(sb, profile({ runSbx: own, blockPorts: [] }));
+  const sb = path.join(own, "p.sb"); fs.writeFileSync(sb, profile({ runSbx: own, hostListen: [] }));
   const copy = path.join(TMP, crypto.randomBytes(5).toString("hex")); fs.mkdirSync(copy); fs.writeFileSync(path.join(copy, "t.js"), "x");
   try {
     const w = spawnSync("/usr/bin/sandbox-exec", ["-f", sb, "/bin/sh", "-c", `echo y > ${copy}/t.js`]);
@@ -97,4 +97,72 @@ test("a run's sandbox can't read or write the checks' copy made after it", { ski
     assert.equal(fs.readFileSync(path.join(copy, "t.js"), "utf8"), "x");
     execFileSync("/usr/bin/sandbox-exec", ["-f", sb, "/bin/sh", "-c", `echo ok > ${own}/w`]); // its own folder still works
   } finally { fs.rmSync(own, { recursive: true, force: true }); fs.rmSync(copy, { recursive: true, force: true }); }
+});
+
+test("loopback: the run reaches its own ports and random-port servers, not a listener started later elsewhere", { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" }, async () => {
+  const { profile, allocatePorts, TMP } = await import("../harness/sandbox.mjs");
+  const { execFile } = await import("node:child_process");
+  const http = await import("node:http");
+  const crypto = await import("node:crypto");
+  const block = allocatePorts(4);
+  const own = path.join(TMP, crypto.randomBytes(5).toString("hex")); fs.mkdirSync(own);
+  const listen = (port) => new Promise((r) => { const s = http.createServer((q, a) => a.end("ok")).listen(port, "127.0.0.1", () => r(s)); });
+  const sb = path.join(own, "p.sb"); fs.writeFileSync(sb, profile({ runSbx: own, ports: block.ports }));
+  // Started after the profile was written: another run's server, outside both ranges.
+  const other = await listen(block.ports[0] > 30000 ? 20005 : 40005);
+  const mine = await listen(block.ports[1]);
+  const random = await listen(0);
+  // Async: the servers live in this process and must keep answering.
+  const reach = (port) => new Promise((r) => execFile("/usr/bin/sandbox-exec", ["-f", sb, "/usr/bin/curl", "-s", "-m", "3", `http://127.0.0.1:${port}/`], (_e, out) => r(out === "ok")));
+  try {
+    assert.ok(random.address().port >= 49152, "listen(0) lands in the random-port range");
+    assert.equal(await reach(mine.address().port), true);
+    assert.equal(await reach(random.address().port), true);
+    assert.equal(await reach(other.address().port), false);
+  } finally { for (const s of [other, mine, random]) s.close(); block.release(); fs.rmSync(own, { recursive: true, force: true }); }
+});
+
+test("temp: a run can't read or write new /tmp entries made by other programs, only its own folder", { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" }, async () => {
+  const { profile, TMP } = await import("../harness/sandbox.mjs");
+  const { spawnSync } = await import("node:child_process");
+  const crypto = await import("node:crypto");
+  const own = path.join(TMP, crypto.randomBytes(5).toString("hex")); fs.mkdirSync(path.join(own, "tmp"), { recursive: true });
+  const sb = path.join(own, "p.sb"); fs.writeFileSync(sb, profile({ runSbx: own, hostListen: [] }));
+  const later = path.join(TMP, `other-app-${process.pid}`); fs.writeFileSync(later, "private");
+  const sh = (cmd) => spawnSync("/usr/bin/sandbox-exec", ["-f", sb, "/bin/sh", "-c", cmd]).status;
+  try {
+    assert.notEqual(sh(`cat ${later}`), 0);
+    assert.notEqual(sh(`echo x > ${TMP}/new-by-run-${process.pid}`), 0);
+    assert.equal(sh(`echo x > ${own}/tmp/f && cat ${own}/tmp/f`), 0);
+  } finally { fs.rmSync(later, { force: true }); fs.rmSync(path.join(TMP, `new-by-run-${process.pid}`), { force: true }); fs.rmSync(own, { recursive: true, force: true }); }
+});
+
+test("a symlinked venv is given to the sandbox by its real path", () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "venv-"));
+  try {
+    fs.mkdirSync(path.join(d, "real-venv")); fs.symlinkSync(path.join(d, "real-venv"), path.join(d, "suite-venv"));
+    fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify({ python_venv: "suite-venv" }));
+    const c = loadConfig(d);
+    assert.equal(c.venv, fs.realpathSync(path.join(d, "real-venv")));
+    assert.ok(runReadPaths(c).includes(fs.realpathSync(path.join(d, "real-venv"))));
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("temp: a task's tmp_prefixes allow new entries with those names only, never ones that already existed", { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" }, async () => {
+  const { profile, TMP } = await import("../harness/sandbox.mjs");
+  const { spawnSync } = await import("node:child_process");
+  const crypto = await import("node:crypto");
+  const own = path.join(TMP, crypto.randomBytes(5).toString("hex")); fs.mkdirSync(own);
+  const pre = `evaltest-${process.pid}-`;
+  const before = path.join(TMP, `${pre}old`); fs.writeFileSync(before, "earlier run");
+  const sb = path.join(own, "p.sb"); fs.writeFileSync(sb, profile({ runSbx: own, hostListen: [], tmpPrefixes: [pre] }));
+  const sh = (cmd) => spawnSync("/usr/bin/sandbox-exec", ["-f", sb, "/bin/sh", "-c", cmd]).status;
+  try {
+    assert.equal(sh(`d=$(mktemp -d /tmp/${pre}XXXXXX) && echo x > $d/f && cat $d/f`), 0);
+    assert.notEqual(sh(`cat ${before}`), 0);
+    assert.notEqual(sh(`echo x > /tmp/other-${process.pid}`), 0);
+    assert.throws(() => profile({ runSbx: own, hostListen: [], tmpPrefixes: ["a"] }));
+    // The system temp folder too (mktemp's default when TMPDIR is unset).
+    assert.equal(sh(`d=$(env -u TMPDIR mktemp -d -t ${pre}) && echo x > $d/f && cat $d/f && rm -r $d`), 0);
+  } finally { for (const n of fs.readdirSync(TMP).filter((n) => n.startsWith(pre) || n === `other-${process.pid}`)) fs.rmSync(path.join(TMP, n), { recursive: true, force: true }); fs.rmSync(own, { recursive: true, force: true }); }
 });

@@ -14,3 +14,7 @@ const CACHE_DIRS = /(^|\/)(node_modules|\.venv|__pycache__|\.pytest_cache|\.mypy
 const TOP_DIRS = /^(venv|\.next|dist|build|coverage|test-results|playwright-report|blob-report|\.cache)(\/|$)/;
 const NOISE_FILES = /(^|\/)(\.DS_Store|[^/]*\.py[cod]|[^/]*\.tsbuildinfo|\.eslintcache)$/;
 export const reportableIgnored = (f) => !CACHE_DIRS.test(f) && !TOP_DIRS.test(f) && !NOISE_FILES.test(f);
+// Reportable ignored paths from `git status --ignored --porcelain -z` output:
+// NUL-separated and never quoted, so a name git would quote (non-ASCII,
+// say) is still matched by the filters above.
+export const ignoredPaths = (z) => z.split("\0").filter((l) => l.startsWith("!! ")).map((l) => l.slice(3)).filter(reportableIgnored);

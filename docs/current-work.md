@@ -9,8 +9,11 @@ Date each entry, and delete it once it no longer applies.
 ## In progress
 
 - 2026-12-08: #9, close the sandbox and proxy gaps that a fresh-eyes review
-  of the merged harness found (filed with the operator's go-ahead; fixes in a
-  follow-up PR).
+  of the merged harness found. After it lands, a suite whose tasks start
+  servers on fixed ports (3000, 5173...) must move them to `PORT` /
+  `EVAL_PORTS`, a task whose code hard-codes `/tmp` names needs
+  `tmp_prefixes`, and model runs need a check that OpenCode still starts with
+  no `/tmp` access outside the run folder.
 
 ## Done
 

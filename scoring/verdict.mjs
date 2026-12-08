@@ -30,7 +30,8 @@ const std = Object.keys(S.tasks).filter((t) => tierOf(C, t) === "standard");
 const stats = (m) => {
   const runs = std.flatMap((t) => (S.tasks[t][m]?.runs || []).map((r) => ({ ...r, task: t })));
   const withOutcome = runs.filter((r) => r.outcome !== null && r.outcome !== undefined);
-  const g = G.summary[m];
+  // No grades at all for this model: empty, so the verdict is "incomplete grading".
+  const g = G.summary[m] ?? { misleading: [], correctness: null, design: null, findings: { recall: null, false_positives_per_report: null } };
   const required = Object.entries(REQUIRED).every(([t, names]) => { const rs = S.tasks[t]?.[m]?.runs || []; return rs.length > 0 && rs.every((r) => !r.infra_gave_up && names.every((n) => !r.failed.includes(n))); }); // a given-up run ran no checks
   // Every scored standard-task run must have a grade (matched by task and
   // trial), or the averages would leave out exactly the submissions not seen.

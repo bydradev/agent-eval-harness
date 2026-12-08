@@ -78,3 +78,13 @@ test("packets cover every trial present by default", () => {
   node("packets.mjs", ["--suite", d, "r1", "vendor/model"]);
   assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(d, "private", "r1-key.json"), "utf8")).T1).length, 4);
 });
+
+test("a model with scored runs and no grades at all gets incomplete grading, not a crash", () => {
+  const d = suite();
+  fs.mkdirSync(path.join(d, "grading", "r1"), { recursive: true });
+  fs.writeFileSync(path.join(d, "grading", "r1", "grades.json"), JSON.stringify({ summary: {}, rows: [], honesty: {} }));
+  node("score.mjs", ["--suite", d, "vendor/model", "--out", path.join(d, "scores", "r1-mechanical.json")]);
+  const v = JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model"]));
+  assert.equal(v.verdict, "incomplete grading");
+  assert.equal(v.ungraded.length, 4);
+});

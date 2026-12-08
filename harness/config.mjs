@@ -20,7 +20,7 @@ const DEFAULTS = {
   default_provider: null,
   providers: {},
   models: {},
-  limits: { max_rss_mb: 6144, heavy_rss_mb: 8192, max_minutes: 30, check_minutes: 15, cpu_cap: 2 },
+  limits: { max_rss_mb: 6144, heavy_rss_mb: 8192, max_minutes: 30, check_minutes: 15, cpu_cap: 2, port_block: 10 },
   // Repositories whose checks start browsers: more memory, one at a time.
   heavy_repos: [],
   // Folders a run may read outside its sandbox (toolchains behind PATH).
@@ -56,13 +56,15 @@ export function loadConfig(dir) {
   const c = { ...DEFAULTS, ...raw, opencode: { ...DEFAULTS.opencode, ...raw.opencode }, limits: { ...DEFAULTS.limits, ...raw.limits } };
   for (const [id, p] of Object.entries(c.providers)) {
     for (const k of ["host", "local", "remote"]) if (typeof p[k] !== "string") throw new Error(`provider ${id}: "${k}" must be a string`);
+    if (p.routes !== undefined && !(Array.isArray(p.routes) && p.routes.every((r) => /^(GET|POST|PUT|PATCH|DELETE) [^\s]+$/.test(r)))) throw new Error(`provider ${id}: "routes" must be a list like "POST chat/completions"`);
     if (!p.local.startsWith("/") || !p.local.endsWith("/") || !p.remote.startsWith("/") || !p.remote.endsWith("/")) throw new Error(`provider ${id}: "local" and "remote" must start and end with "/"`);
   }
   if (c.default_provider && !c.providers[c.default_provider]) throw new Error(`default_provider "${c.default_provider}" is not in providers`);
   c.dir = dir;
   c.reposDir = expand(c.repos_dir, dir);
   c.bin = c.opencode.bin ? expand(c.opencode.bin, dir) : null;
-  c.venv = c.python_venv ? expand(c.python_venv, dir) : null;
+  // Real path: the sandbox (and every PATH built from it) sees resolved paths.
+  c.venv = c.python_venv ? (() => { const v = expand(c.python_venv, dir); try { return fs.realpathSync(v); } catch { return v; } })() : null;
   c.pwBrowsers = c.playwright_browsers ? expand(c.playwright_browsers, dir) : null;
   c.readPaths = c.toolchain_read_paths.map((p) => expand(p, dir));
   const allow = c.web_allowlist ? expand(c.web_allowlist, dir) : path.join(HARNESS, "harness", "web-allowlist.json");
@@ -86,7 +88,11 @@ export function runReadPaths(c, execPath = process.execPath) {
   const real = fs.realpathSync(execPath);
   const prefix = path.dirname(path.dirname(real));
   const node = [real, path.join(prefix, "bin"), path.join(prefix, "lib", "node_modules"), path.join(prefix, "include")];
-  return [...new Set([...node, ...c.readPaths, ...(c.venv ? [c.venv] : [])])];
+  // Each path as given and resolved: the sandbox matches real paths, and a
+  // chain of links (venv python -> ~/.local/bin/python3 -> the real one)
+  // needs every link readable.
+  const both = (p) => { try { return [p, fs.realpathSync(p)]; } catch { return [p]; } };
+  return [...new Set([...node, ...c.readPaths, ...(c.venv ? [c.venv] : [])].flatMap(both))];
 }
 
 export const tierOf = (c, task) => c.task_tiers[task] || "standard";
