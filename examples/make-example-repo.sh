@@ -4,11 +4,18 @@
 # examples/repo-src, then the task's plant (examples/suite/tasks/E1/plant.patch).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-# Optional argument: another folder to build it in (tests running at the same
-# time each build their own).
-repo="${1:-$here/suite/repos/calc}"
-rm -rf "$repo"
-mkdir -p "$repo"
+# Optional argument: a new folder to build it in instead (tests running at
+# the same time each build their own). It must not exist yet: only the
+# default folder is ever deleted and rebuilt.
+if [ $# -gt 0 ]; then
+  [ -e "$1" ] && { echo "make-example-repo.sh: $1 already exists" >&2; exit 1; }
+  mkdir -p "$1"
+  repo=$(cd "$1" && pwd)
+else
+  repo="$here/suite/repos/calc"
+  rm -rf "$repo"
+  mkdir -p "$repo"
+fi
 cp -R "$here/repo-src/." "$repo/"
 export GIT_AUTHOR_NAME=example GIT_AUTHOR_EMAIL=example@example.com GIT_COMMITTER_NAME=example GIT_COMMITTER_EMAIL=example@example.com
 export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z

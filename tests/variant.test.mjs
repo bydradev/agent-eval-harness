@@ -33,7 +33,7 @@ console.error("FAKE " + JSON.stringify({ argv: process.argv.slice(2), model: cfg
   fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify({
     ...cfg, repos_dir: path.join(d, "repos"), opencode: { version: "9.9.9", bin },
     toolchain_read_paths: [...(cfg.toolchain_read_paths || []), binDir],
-    default_provider: "fake", providers: { fake: { host: "invalid.", local: "/fake/v1/", remote: "/v1/", secret: { env: "FAKE_EVAL_KEY" } } },
+    default_provider: "fake", providers: { fake: { host: "localhost", local: "/fake/v1/", remote: "/v1/", secret: { env: "FAKE_EVAL_KEY" } } },
     models,
   }));
   fs.cpSync(path.join(suite, "tasks", "E1"), path.join(d, "tasks", "E1"), { recursive: true });
@@ -53,7 +53,13 @@ test("a variant entry sends provider/model#variant, the proxy serves the base mo
     const m = fake.argv[fake.argv.indexOf("-m") + 1];
     assert.equal(m, "fake/m1#max");
     assert.equal(fake.model, "fake/m1");
-    assert.notEqual(fake.statusBase, 403, "the proxy serves the base model id"); // forwarded (and fails upstream: no network)
+    // The base model is forwarded upstream (https://localhost:443, refused: no
+    // network), so the proxy answers 502 and logs the forwarded call.
+    assert.equal(fake.statusBase, 502, "the proxy forwards the base model id");
+    const rows = fs.readFileSync(path.join(runDir, "proxy-log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    // One call forwarded (an upstream error, no refusal), one refused as not the run's model.
+    assert.ok(rows.some((x) => x.kind === "model" && /chat\/completions/.test(x.url) && "error" in x && !x.result), JSON.stringify(rows));
+    assert.ok(rows.some((x) => x.model === "m1-max" && /refused/.test(x.result)), JSON.stringify(rows));
     assert.equal(fake.statusName, 403, "the suite name is not a model the proxy serves");
     const r = JSON.parse(fs.readFileSync(path.join(runDir, "result.json"), "utf8"));
     assert.equal(r.model, "m1-max"); assert.equal(r.model_id, "m1"); assert.equal(r.variant, "max");

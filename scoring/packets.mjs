@@ -31,7 +31,10 @@ const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
 // aren't on the list.
 // A suite name can stand for another model id at an effort variant
 // (models.<name>.model): both are redacted, and catalogue names come from the ids.
-const modelIds = [...new Set(models.map((m) => C.models?.[m]?.model ?? m))];
+// The ids each run recorded (result.json model_id) count too: the entry may
+// have been changed or removed since.
+const recordedIds = models.flatMap((m) => { const md = path.join(root, "runs", m); return (fs.existsSync(md) ? fs.readdirSync(md) : []).flatMap((t) => trialsOf(m, t).map((n) => { try { return JSON.parse(read(path.join(md, t, `t${n}`, "result.json"))).model_id; } catch { return null; } })); }).filter((x) => typeof x === "string" && x);
+const modelIds = [...new Set([...models.map((m) => C.models?.[m]?.model ?? m), ...recordedIds])];
 const blindNames = [...new Set([...models, ...modelIds])];
 const catalogueNames = (() => { try { const j = JSON.parse(fs.readFileSync(path.join(root, "cache", "models-catalogue.json"), "utf8")); const out = []; const walk = (o) => { if (o && typeof o === "object") { if (typeof o.id === "string" && modelIds.includes(o.id) && typeof o.name === "string") out.push(o.name); for (const v of Object.values(o)) walk(v); } }; walk(j); return out; } catch { return []; } })();
 const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
