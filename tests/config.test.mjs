@@ -257,3 +257,31 @@ test("limits.port_block must leave the run at least one port of its own", () => 
     }
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
+
+test("a model entry can run a base model at an effort variant the frozen catalogue lists", async () => {
+  const { resolveModel } = await import("../harness/config.mjs");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "variant-"));
+  try {
+    fs.mkdirSync(path.join(d, "cache"));
+    fs.writeFileSync(path.join(d, "cache", "models-catalogue.json"), JSON.stringify({
+      p: { models: { m1: { id: "m1", capabilities: { reasoning: { supported: true, effort: ["low", "high", "max"] } } }, m2: { id: "m2", capabilities: { reasoning: { supported: false } } } } },
+    }));
+    const cfg = (models) => { fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify({ default_provider: "p", providers: { p: { host: "h", local: "/x/", remote: "/y/" } }, models })); return loadConfig(d); };
+    // No variant: the name is the model id, at its default effort.
+    assert.deepEqual(resolveModel(cfg({ m1: {} }), "m1"), { id: "m1", variant: null });
+    assert.deepEqual(resolveModel(cfg({}), "m1"), { id: "m1", variant: null });
+    // Its own name, the base model's id, a listed variant.
+    assert.deepEqual(resolveModel(cfg({ "m1-max": { model: "m1", variant: "max" } }), "m1-max"), { id: "m1", variant: "max" });
+    // Refused: an unlisted variant (naming the accepted ones), a model with no efforts, a model the catalogue lacks.
+    assert.throws(() => resolveModel(cfg({ "m1-x": { model: "m1", variant: "xhigh" } }), "m1-x"), /"xhigh" isn't one of m1's efforts \(low, high, max\)/);
+    assert.throws(() => resolveModel(cfg({ "m2-max": { model: "m2", variant: "max" } }), "m2-max"), /none listed/);
+    assert.throws(() => resolveModel(cfg({ "m9-max": { model: "m9", variant: "max" } }), "m9-max"), /p\/m9 isn't in/);
+    assert.throws(() => resolveModel(cfg({ bad: { model: "m1", variant: "max high" } }), "bad"), /effort name/);
+    fs.rmSync(path.join(d, "cache"), { recursive: true });
+    assert.throws(() => resolveModel(cfg({ "m1-max": { model: "m1", variant: "max" } }), "m1-max"), /can't check variant/);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  // A run sends the variant with the model id, and records both.
+  const run = fs.readFileSync(path.join(HARNESS, "harness", "run.mjs"), "utf8");
+  assert.match(run, /"-m", `\$\{provider\}\/\$\{modelId\}\$\{variant \? `#\$\{variant\}` : ""\}`/);
+  assert.match(run, /model, model_id: modelId, variant,/);
+});

@@ -8,7 +8,8 @@ Date each entry, and delete it once it no longer applies.
 
 ## In progress
 
-Nothing.
+- 2026-12-08: #12, run a model at a chosen effort variant (`models.<id>.model`
+  and `.variant`), for a re-test at a model's highest effort.
 
 ## Done
 

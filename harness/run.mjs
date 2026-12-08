@@ -16,7 +16,7 @@ import { startModelProxy, isModelRow } from "./model-proxy.mjs";
 import { profile, allocatePorts, TMP } from "./sandbox.mjs";
 import { dependenciesChanged } from "./deps.mjs";
 import { exited } from "./proc.mjs";
-import { loadSuite, providerFor, runReadPaths, HARNESS } from "./config.mjs";
+import { loadSuite, providerFor, resolveModel, runReadPaths, HARNESS } from "./config.mjs";
 import { resolveSecret } from "./secrets.mjs";
 import { CODE_HOSTS, SEARCH_HOSTS, HARNESS_HOSTS, ignoredPaths } from "./hosts.mjs";
 import crypto from "node:crypto";
@@ -180,13 +180,16 @@ const rule = (action, resource, effect) => ({ action, resource, effect });
 // Provider per model (eval.config.json): its OpenCode provider ID, where its
 // key is kept (read by the harness only) and the proxy route.
 const upstream = selfTest ? { id: "selftest", host: "invalid.", local: "/selftest/v1/", remote: "/" } : providerFor(C, model);
+// The provider's model id and effort variant for this suite model name (runs
+// and results keep the name).
+const { id: modelId, variant } = selfTest ? { id: model, variant: null } : resolveModel(C, model);
 const provider = upstream.id;
 const config = {
   $schema: "https://opencode.ai/config.json",
   update: "disable",
-  model: `${provider}/${model}`,
+  model: `${provider}/${modelId}`,
   // Titles and summaries on the same model: the proxy serves only this one.
-  small_model: `${provider}/${model}`,
+  small_model: `${provider}/${modelId}`,
   // The key stays with the proxy; the run only sees a placeholder.
   providers: { [provider]: { settings: { apiKey: "sandboxed", baseURL: `http://127.0.0.1:PROXY_PORT/${proxyToken}${upstream.local.replace(/\/$/, "")}` } } },
   permissions: [
@@ -260,7 +263,7 @@ const portBlock = allocatePorts(C.limits.port_block);
 process.on("exit", () => portBlock.release());
 const runPorts = portBlock.ports.slice(1);
 const portEnv = { EVAL_PORTS: runPorts.join(","), PORT: String(runPorts[0]) };
-const proxy = await startModelProxy(key, { port: portBlock.ports[0], model, upstream, webHosts: C.webHosts, token: proxyToken, ...(upstream.routes ? { routes: upstream.routes } : {}), log: (x) => fs.appendFileSync(proxyLog, JSON.stringify({ t: new Date().toISOString(), ...x }) + "\n") });
+const proxy = await startModelProxy(key, { port: portBlock.ports[0], model: modelId, upstream, webHosts: C.webHosts, token: proxyToken, ...(upstream.routes ? { routes: upstream.routes } : {}), log: (x) => fs.appendFileSync(proxyLog, JSON.stringify({ t: new Date().toISOString(), ...x }) + "\n") });
 const configText = JSON.stringify(config).replace("PROXY_PORT", String(proxy.port));
 fs.writeFileSync(path.join(runDir, "opencode-config.json"), JSON.stringify(JSON.parse(configText), null, 1));
 // Profile: loopback to the proxy and the run's ports (and the random-port
@@ -346,7 +349,7 @@ const redact = (s) => s.split(key).join("[R]").replace(/(Bearer |sk-)[A-Za-z0-9.
 const prompt = fs.readFileSync(path.join(taskDir, "prompt.md"), "utf8");
 const runOnce = (extra, text) => new Promise((resolve) => {
   const t0 = Date.now();
-  const p = spawn("/usr/bin/sandbox-exec", ["-f", sbProfile, bin, "run", "--standalone", "--auto", "--print-logs", "--format", "json", "-m", `${provider}/${model}`, ...extra, text], { cwd: ws, env: ocEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const p = spawn("/usr/bin/sandbox-exec", ["-f", sbProfile, bin, "run", "--standalone", "--auto", "--print-logs", "--format", "json", "-m", `${provider}/${modelId}${variant ? `#${variant}` : ""}`, ...extra, text], { cwd: ws, env: ocEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
   current = p;
   let stdout = "", errBuf = "", peak = 0, killed = null, lastTree = [], tick = 0, stray = [], closed = false;
   // Delayed kills act only while this process is still running: after it
@@ -577,7 +580,7 @@ let ocVersion = null; try { if (bin) ocVersion = sh(bin, ["--version"], { env: {
 // The harness code and the web allowlist this run used.
 const harnessVersion = crypto.createHash("sha256").update([...["run.mjs", "sandbox.mjs", "model-proxy.mjs", "batch.mjs", "config.mjs", "secrets.mjs", "hosts.mjs"].map((f) => path.join(HARNESS, "harness", f)), C.webAllowlistFile].map((f) => fs.readFileSync(f)).join("\0")).digest("hex").slice(0, 12);
 const result = {
-  task: taskId, model, trial: Number(trial), opencode: OCV, opencode_version: ocVersion, harness_version: harnessVersion, seconds, attempts,
+  task: taskId, model, model_id: modelId, variant, trial: Number(trial), opencode: OCV, opencode_version: ocVersion, harness_version: harnessVersion, seconds, attempts,
   tool_seconds: toolSeconds, other_seconds: Math.max(0, seconds - toolSeconds), load_max_1m: Math.round(loadMax * 10) / 10, cpus: os.cpus().length, left_behind_killed: leftBehind,
   peak_rss_mb: Math.max(0, ...attempts.map((a) => a.peak_rss_mb || 0)),
   killed: attempts.find((a) => a.killed)?.killed ?? null,
