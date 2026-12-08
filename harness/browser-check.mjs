@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { profile } from "./sandbox.mjs";
-import { exited } from "./proc.mjs";
+import { exited, killTree } from "./proc.mjs";
 import { loadSuite, runReadPaths } from "./config.mjs";
 
 const { suite: C } = loadSuite();
@@ -16,15 +16,18 @@ const root = C.dir;
 const nm = path.join(root, "cache", "node_modules");
 const caches = (fs.existsSync(nm) ? fs.readdirSync(nm) : []).filter((d) => fs.existsSync(path.join(root, "cache", "node_modules", d, "node_modules", "playwright"))).slice(0, Number(process.env.ONLY || 99));
 let failed = 0;
-// Each browser launch runs in its own process group; interrupted (batch.mjs
-// stopping), the whole group goes, and so does the scratch folder.
+// Interrupted (batch.mjs stopping), the launch's whole process tree goes
+// (browsers included, in whatever group they made) and so does the scratch
+// folder. Each scratch folder is also listed in EVAL_SCRATCH_LIST before it
+// is made, so batch.mjs can remove it if this process is killed outright.
 let current = null, scratch = null;
 const killGroup = (p) => { try { process.kill(-p.pid, "SIGKILL"); } catch {} };
-const stop = () => { if (current) killGroup(current); if (scratch) fs.rmSync(scratch, { recursive: true, force: true }); process.exit(130); };
+const stop = () => { if (current) { killTree(current.pid); killGroup(current); } if (scratch) fs.rmSync(scratch, { recursive: true, force: true }); process.exit(130); };
 process.on("SIGTERM", stop); process.on("SIGINT", stop);
 for (const c of caches) {
   const sbx = path.join("/private/tmp", crypto.randomBytes(5).toString("hex"));
   scratch = sbx;
+  if (process.env.EVAL_SCRATCH_LIST) fs.appendFileSync(process.env.EVAL_SCRATCH_LIST, sbx + "\n");
   fs.mkdirSync(path.join(sbx, "app", "tmp"), { recursive: true });
   execFileSync("cp", ["-cR", path.join(root, "cache", "node_modules", c, "node_modules"), path.join(sbx, "app", "node_modules")]);
   fs.writeFileSync(path.join(sbx, "app", "check.mjs"), `
@@ -45,9 +48,9 @@ await browser.close(); server.close();
     current = p;
     let stdout = "", stderr = "";
     p.stdout.on("data", (d) => (stdout += d)); p.stderr.on("data", (d) => (stderr += d));
-    const t = setTimeout(() => killGroup(p), 120000);
+    const t = setTimeout(() => { killTree(p.pid); killGroup(p); }, 120000);
     // Whatever the launch left (a browser) goes with its group.
-    exited(p).then(({ code }) => { clearTimeout(t); killGroup(p); current = null; resolve({ status: code, stdout, stderr }); });
+    exited(p).then(({ code }) => { clearTimeout(t); killTree(p.pid); killGroup(p); current = null; resolve({ status: code, stdout, stderr }); });
   });
   const ok = r.status === 0 && /sandbox-ok/.test(r.stdout);
   if (!ok) failed++;

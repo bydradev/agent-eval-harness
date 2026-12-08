@@ -53,7 +53,7 @@ test("the key never reaches the client or the log, even when the provider echoes
     assert.ok(!JSON.stringify(r).includes("sk-fake-0123456789"));
     assert.match(r.body, /invalid key \[R\]/); assert.match(r.headers["x-echo"], /\[R\]/);
   } finally { await close(); }
-  assert.ok(!JSON.stringify(rows).includes("sk-fake"));
+  assert.ok(!JSON.stringify(rows).toLowerCase().includes("sk-fake"));
 });
 
 test("only model-call routes get the key", async () => {
@@ -70,11 +70,14 @@ test("only model-call routes get the key", async () => {
 test("an encoded response is refused, and a header named with the key is dropped", async () => {
   const zlib = await import("node:zlib");
   const rows = [];
-  const gz = await echoProxy(rows, (req, res, k) => { res.writeHead(401, { "content-encoding": "gzip" }); res.end(zlib.gzipSync(`bad key ${k}`)); });
+  // A 200 whose encoding names the key in mixed case.
+  const gz = await echoProxy(rows, (req, res, k) => { res.writeHead(200, { "content-encoding": `gzip-${k.toUpperCase()}` }); res.end(zlib.gzipSync(`bad key ${k}`)); });
   try {
     const r = await call(gz.proxy.port, "POST", "/ex/v1/chat/completions", JSON.stringify({ model: "m" }));
     assert.equal(r.status, 502);
     assert.ok(!r.body.includes("sk-fake"));
+    const row = rows.find((x) => x.error === "refused: encoded response");
+    assert.equal(row?.status, 502); assert.equal(row.upstream_status, 200);
   } finally { await gz.close(); }
   const named = await echoProxy(rows, (req, res, k) => { res.writeHead(200, { [`x-${k}`]: "1", "x-ok": "1" }); res.end("{}"); });
   try {

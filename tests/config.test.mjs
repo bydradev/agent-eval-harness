@@ -202,6 +202,27 @@ test("custom provider routes must be plain paths", () => {
   const cfg = (routes) => fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify({ providers: { p: { host: "h", local: "/x/", remote: "/y/", routes } } }));
   try {
     cfg(["POST chat/completions", "GET models"]); assert.doesNotThrow(() => loadConfig(d));
-    for (const bad of ["POST ../admin", "POST a/%2e%2e/b", "POST a//b", "POST a/", "FETCH a"]) { cfg([bad]); assert.throws(() => loadConfig(d), /routes/, bad); }
+    for (const bad of ["POST ../admin", "POST a/%2e%2e/b", "POST a//b", "POST a/", "FETCH a", "post responses", ["POST responses"]]) { cfg([bad]); assert.throws(() => loadConfig(d), /routes/, bad); }
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("the port allocation lock waits for a live holder and frees itself when the holder is killed", { skip: process.platform !== "darwin" && "O_EXLOCK is macOS" }, async () => {
+  const { allocatePorts } = await import("../harness/sandbox.mjs");
+  const { fork } = await import("node:child_process");
+  const f = path.join(os.tmpdir(), `holder-${process.pid}.mjs`);
+  // Takes the lock and keeps it (a stopped or slow allocator) until killed.
+  fs.writeFileSync(f, `import { underLock } from ${JSON.stringify(path.join(HARNESS, "harness", "sandbox.mjs"))};
+    underLock(() => { process.send("held"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); });`);
+  const k = fork(f);
+  try {
+    await new Promise((r) => k.once("message", r));
+    // From another process: the wait below blocks this one's timers.
+    const { spawn } = await import("node:child_process");
+    spawn("/bin/sh", ["-c", `sleep 1.5; kill -9 ${k.pid}`], { stdio: "ignore" });
+    const t0 = Date.now();
+    const b = allocatePorts(2, { lo: 32000, hi: 32100 }); // blocks until the holder dies
+    assert.ok(Date.now() - t0 >= 1200, "waited for the live holder");
+    assert.ok(Date.now() - t0 < 8000, "taken soon after the holder died");
+    b.release();
+  } finally { k.kill("SIGKILL"); fs.rmSync(f, { force: true }); }
 });

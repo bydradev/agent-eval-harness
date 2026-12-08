@@ -24,7 +24,7 @@ const ancestors = (paths) => { const out = new Set(); for (let p of paths) { whi
 // TCP ports something on this Mac listens on right now (except `keep`).
 export function hostPorts(keep = []) {
   try {
-    const out = execFileSync("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fn"], { encoding: "utf8" });
+    const out = execFileSync("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fn"], { encoding: "utf8", timeout: 10000 });
     return [...new Set([...out.matchAll(/^n.*:(\d+)$/gm)].map((m) => Number(m[1])))].filter((p) => !keep.includes(p)).sort((a, b) => a - b);
   } catch { return []; }
 }
@@ -47,18 +47,21 @@ export const RANDOM_PORTS = (() => {
 // run's leftover servers keep theirs). release() removes only this process's
 // locks. The proxy listens on the first port; the rest are the run's own.
 const PORT_LOCKS = path.join(TMP, ".eval-port-locks");
+// The allocation lock is an exclusive lock on a file (O_EXLOCK; Node has no
+// name for the flag), which the system drops when its holder exits or dies:
+// no stale lock to guess about, and nothing another process can remove.
+const O_EXLOCK = process.platform === "darwin" ? 0x20 : 0; // the sandbox is macOS-only
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-function underLock(fn) {
+export function underLock(fn) {
   fs.mkdirSync(PORT_LOCKS, { recursive: true, mode: 0o700 });
-  const m = path.join(PORT_LOCKS, ".allocating");
-  for (let i = 0; ; i++) {
-    try { fs.mkdirSync(m); break; } catch {}
-    // An allocation takes milliseconds: a lock this old was left by a crash.
-    try { if (Date.now() - fs.statSync(m).mtimeMs > 10000) fs.rmSync(m, { recursive: true, force: true }); } catch {}
-    if (i > 400) throw new Error("port allocation lock busy");
-    pause(25);
+  const flags = fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_NONBLOCK | O_EXLOCK;
+  let fd = null;
+  // Allocations take milliseconds; give up after ~10 s rather than hang.
+  for (let i = 0; fd === null; i++) {
+    try { fd = fs.openSync(path.join(PORT_LOCKS, ".alloc.lock"), flags, 0o600); }
+    catch (e) { if (e.code !== "EAGAIN" || i > 400) throw new Error(`port allocation lock: ${e.code}`); pause(25); }
   }
-  try { return fn(); } finally { fs.rmSync(m, { recursive: true, force: true }); }
+  try { return fn(); } finally { fs.closeSync(fd); }
 }
 const owner = (port) => { try { return Number(fs.readFileSync(path.join(PORT_LOCKS, String(port)), "utf8")); } catch { return 0; } };
 const alive = (pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };

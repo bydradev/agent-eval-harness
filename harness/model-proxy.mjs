@@ -87,7 +87,9 @@ export function startModelProxy(key, { model = null, upstream, webHosts = [], to
       const enc = String(u.headers["content-encoding"] || "identity").toLowerCase();
       if (enc !== "identity") {
         u.resume();
-        log({ kind: "model", url, method: req.method, status: u.statusCode, started, error: `refused: encoded response (${enc})` });
+        // A fixed reason (the encoding is the provider's text); the status is
+        // what the client got.
+        log({ kind: "model", url, method: req.method, status: 502, upstream_status: u.statusCode, started, error: "refused: encoded response" });
         if (!res.headersSent) res.writeHead(502); res.end("eval proxy: provider sent an encoded response\n"); return;
       }
       // The key removed from header names, values and the body; the length may

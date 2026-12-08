@@ -16,7 +16,9 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { loadSuite, providerFor, HARNESS } from "./config.mjs";
+import { exited, killTree } from "./proc.mjs";
 
 const { suite: C, args } = loadSuite();
 const [modelsArg, trialsArg] = args;
@@ -64,23 +66,37 @@ const onSignal = () => {
   shuttingDown = true; queue = [];
   for (const p of running.keys()) p.kill("SIGTERM");
   log("batch interrupted");
-  setTimeout(() => { for (const p of running.keys()) p.kill("SIGKILL"); process.exit(130); }, 30000).unref();
+  setTimeout(() => { for (const [p, job] of running) { if (job === null) killStartup(p); else p.kill("SIGKILL"); } process.exit(130); }, 30000).unref();
 };
 process.on("SIGINT", onSignal); process.on("SIGTERM", onSignal);
 // Startup steps (browser check, smoke runs) as children the interrupt
 // handler can stop, like the runs themselves.
+// A step that outlives its time limit is asked to stop (SIGTERM: it cleans
+// up), then after 10 s killed with its whole tree; scratch folders it listed
+// in EVAL_SCRATCH_LIST are removed either way.
+const scratchLists = new Map();
+const TMP_LISTS = fs.mkdtempSync(path.join(os.tmpdir(), "eval-batch-"));
+process.on("exit", () => fs.rmSync(TMP_LISTS, { recursive: true, force: true }));
+const removeScratch = (p) => {
+  const list = scratchLists.get(p);
+  if (list) { for (const d of (fs.existsSync(list) ? fs.readFileSync(list, "utf8") : "").split("\n").filter(Boolean)) fs.rmSync(d, { recursive: true, force: true }); fs.rmSync(list, { force: true }); }
+};
+// Only while it runs: after it exits its pid may belong to something else.
+const killStartup = (p) => { if (p.exitCode === null && p.signalCode === null) killTree(p.pid); removeScratch(p); };
 const startupStep = (args, timeoutMs) => new Promise((resolve) => {
-  const p = spawn(process.execPath, args, { cwd: root, env: childEnv, stdio: ["ignore", "pipe", "pipe"] });
-  running.set(p, null);
+  const list = path.join(TMP_LISTS, `scratch-${process.pid}-${scratchLists.size}.txt`);
+  const p = spawn(process.execPath, args, { cwd: root, env: { ...childEnv, EVAL_SCRATCH_LIST: list }, stdio: ["ignore", "pipe", "pipe"] });
+  running.set(p, null); scratchLists.set(p, list);
   let stdout = "", stderr = "";
   p.stdout.on("data", (d) => (stdout += d)); p.stderr.on("data", (d) => (stderr += d));
-  const t = setTimeout(() => p.kill("SIGKILL"), timeoutMs);
-  p.on("close", (status) => { clearTimeout(t); running.delete(p); if (shuttingDown) process.exit(130); resolve({ status, stdout, stderr }); });
+  let hard;
+  const t = setTimeout(() => { p.kill("SIGTERM"); hard = setTimeout(() => killStartup(p), 10000); }, timeoutMs);
+  exited(p).then(({ code }) => { clearTimeout(t); clearTimeout(hard); removeScratch(p); running.delete(p); if (shuttingDown) process.exit(130); resolve({ status: code, stdout, stderr }); });
 });
 // Browsers must launch inside the sandbox (no model call).
 {
   // EVAL_BROWSER_CHECK: another script in its place (tests use a stand-in that hangs).
-  const r = await startupStep([process.env.EVAL_BROWSER_CHECK || path.join(HARNESS, "harness", "browser-check.mjs"), "--suite", root], 15 * 60 * 1000);
+  const r = await startupStep([process.env.EVAL_BROWSER_CHECK || path.join(HARNESS, "harness", "browser-check.mjs"), "--suite", root], Number(process.env.EVAL_STARTUP_TIMEOUT_MS) || 15 * 60 * 1000);
   log(`browser check: ${r.status === 0 ? "ok" : "FAILED"} ${(r.stdout || "").trim().replace(/\n/g, "; ")}`);
   if (r.status !== 0) { console.error(`browser check failed; see ${logFile}`); process.exit(1); }
 }
