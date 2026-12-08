@@ -78,7 +78,8 @@ test("an interrupted run lists every folder it made for batch.mjs, and removes t
     };
     const listed = () => (fs.existsSync(list) ? fs.readFileSync(list, "utf8").split("\n").filter(Boolean) : []);
     // Model folder, check copy, then the check attempt's folder.
-    for (let i = 0; i < 300 && listed().length < 3; i++) await new Promise((r) => setTimeout(r, 100));
+    // Each sandbox start compiles the profile (seconds), so the check can take a while to start.
+    for (let i = 0; i < 1800 && listed().length < 3; i++) await new Promise((r) => setTimeout(r, 100));
     assert.ok(listed().length >= 3, `listed: ${listed()}`);
     await new Promise((r) => setTimeout(r, 500));
     await stop();
@@ -86,6 +87,9 @@ test("an interrupted run lists every folder it made for batch.mjs, and removes t
   } finally {
     // A failed assertion above leaves the run going: stop it before removing its suite.
     await stop();
+    // A run killed outright can't remove its folders (batch.mjs does that from the list).
+    const list = path.join(tmp, "scratch.txt");
+    if (fs.existsSync(list)) for (const d of fs.readFileSync(list, "utf8").split("\n").filter(Boolean)) fs.rmSync(d, { recursive: true, force: true });
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

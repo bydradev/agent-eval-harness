@@ -41,7 +41,7 @@ test("an interrupted browser preflight stops its browser's whole process tree an
   const before = new Set(fs.readdirSync("/private/tmp"));
   const b = spawn(process.execPath, [path.join(HARNESS, "harness", "browser-check.mjs"), "--suite", d], { stdio: ["ignore", "pipe", "pipe"] });
   const running = () => { try { return execFileSync("pgrep", ["-f", `sleep ${mark}`], { encoding: "utf8" }).trim() !== ""; } catch { return false; } };
-  for (let i = 0; i < 100 && !running(); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 600 && !running(); i++) await new Promise((r) => setTimeout(r, 100)); // sandbox start is slow under load
   assert.ok(running(), "the fake browser started");
   b.kill("SIGTERM");
   const code = await new Promise((r) => b.on("exit", (c) => r(c)));
@@ -69,7 +69,7 @@ test("a browser preflight past its time limit is killed with its whole tree, eve
   const before = new Set(fs.readdirSync("/private/tmp"));
   const b = spawn(process.execPath, [path.join(HARNESS, "harness", "batch.mjs"), "--suite", d, "noop", "1"], { env: { ...process.env, EVAL_BROWSER_CHECK: stuck, EVAL_STARTUP_TIMEOUT_MS: "4000" }, stdio: "ignore" });
   const running = () => { try { return execFileSync("pgrep", ["-f", `sleep ${mark}`], { encoding: "utf8" }).trim() !== ""; } catch { return false; } };
-  for (let i = 0; i < 100 && !running(); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 600 && !running(); i++) await new Promise((r) => setTimeout(r, 100)); // sandbox start is slow under load
   assert.ok(running(), "the fake browser started");
   const t0 = Date.now();
   const code = await new Promise((r) => b.on("exit", (c) => r(c)));
@@ -98,7 +98,7 @@ test("an interrupted browser preflight also kills a browser that left its proces
   fs.writeFileSync(path.join(pw, "index.js"), `import { spawnSync } from "node:child_process"; export const chromium = { launch: () => { spawnSync(process.execPath, ["-e", ${JSON.stringify(helper)}], { stdio: "ignore" }); return new Promise(() => {}); } };`);
   const b = spawn(process.execPath, [path.join(HARNESS, "harness", "browser-check.mjs"), "--suite", d], { stdio: "ignore" });
   const ppid = () => { try { return Number(execFileSync("/bin/ps", ["-o", "ppid=", "-p", execFileSync("pgrep", ["-f", `sleep ${mark}`], { encoding: "utf8" }).trim().split("\n")[0]], { encoding: "utf8" }).trim()); } catch { return 0; } };
-  for (let i = 0; i < 100 && ppid() !== 1; i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 600 && ppid() !== 1; i++) await new Promise((r) => setTimeout(r, 100));
   try {
     assert.equal(ppid(), 1, "the fake browser was orphaned");
     b.kill("SIGTERM");

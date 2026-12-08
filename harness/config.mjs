@@ -59,6 +59,8 @@ export function loadConfig(dir) {
     if (p.routes !== undefined && !(Array.isArray(p.routes) && p.routes.every((r) => typeof r === "string" && /^(GET|POST|PUT|PATCH|DELETE) [A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/.test(r)))) throw new Error(`provider ${id}: "routes" must be a list like "POST chat/completions" (plain path segments: no "..", "%", "//" or trailing "/")`);
     if (!p.local.startsWith("/") || !p.local.endsWith("/") || !p.remote.startsWith("/") || !p.remote.endsWith("/")) throw new Error(`provider ${id}: "local" and "remote" must start and end with "/"`);
   }
+  // The proxy takes the first port of a run's block; the run needs at least one more (PORT).
+  if (!Number.isInteger(c.limits.port_block) || c.limits.port_block < 2 || c.limits.port_block > 1000) throw new Error(`limits.port_block must be a whole number from 2 to 1000 (the model proxy's port plus the run's own)`);
   if (c.default_provider && !c.providers[c.default_provider]) throw new Error(`default_provider "${c.default_provider}" is not in providers`);
   c.dir = dir;
   c.reposDir = expand(c.repos_dir, dir);

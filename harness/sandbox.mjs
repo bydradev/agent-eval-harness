@@ -24,12 +24,13 @@ const ancestors = (paths) => { const out = new Set(); for (let p of paths) { whi
 // TCP ports something on this Mac listens on right now (except `keep`).
 // Throws if the scan fails (timeout, lsof missing): an empty list would open
 // every host listener in the random-port range. lsof exits 1 with no output
-// when nothing listens.
+// (and nothing on stderr) when nothing listens.
 export function hostPorts(keep = [], { lsof = "lsof", timeout = 10000 } = {}) {
   let out;
-  try { out = execFileSync(lsof, ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fn"], { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "ignore"] }); }
+  try { out = execFileSync(lsof, ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fn"], { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"] }); }
   catch (e) {
-    if (e.status === 1 && !e.signal && !String(e.stdout || "").trim()) out = "";
+    // lsof also exits 1 on errors: only a silent exit 1 means no listeners.
+    if (e.status === 1 && !e.signal && !String(e.stdout || "").trim() && !String(e.stderr || "").trim()) out = "";
     else throw new Error(`could not list host listening ports (${e.signal || e.code || `exit ${e.status}`})`);
   }
   return [...new Set([...out.matchAll(/^n.*:(\d+)$/gm)].map((m) => Number(m[1])))].filter((p) => !keep.includes(p)).sort((a, b) => a - b);

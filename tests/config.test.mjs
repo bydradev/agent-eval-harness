@@ -109,7 +109,9 @@ test("loopback: the run reaches its own ports and random-port servers, not a lis
   const listen = (port) => new Promise((r) => { const s = http.createServer((q, a) => a.end("ok")).listen(port, "127.0.0.1", () => r(s)); });
   const sb = path.join(own, "p.sb"); fs.writeFileSync(sb, profile({ runSbx: own, ports: block.ports }));
   // Started after the profile was written: another run's server, outside both ranges.
-  const other = await listen(block.ports[0] > 30000 ? 20005 : 40005);
+  // A free port in the private range, outside this run's block.
+  let other = null;
+  for (let p = 20000; !other && p < 49152; p += 97) if (!block.ports.includes(p)) other = await new Promise((r) => { const sv = http.createServer((q, a) => a.end("ok")); sv.once("error", () => r(null)); sv.listen(p, "127.0.0.1", () => r(sv)); });
   const mine = await listen(block.ports[1]);
   const random = await listen(0);
   // Async: the servers live in this process and must keep answering.
@@ -173,7 +175,7 @@ test("temp: a task's tmp_prefixes allow new entries with those names only, never
   } finally { for (const n of fs.readdirSync(TMP).filter((n) => n.startsWith(pre) || n === `other-${process.pid}`)) fs.rmSync(path.join(TMP, n), { recursive: true, force: true }); fs.rmSync(own, { recursive: true, force: true }); }
 });
 
-test("port blocks of different sizes from concurrent allocators never overlap; a dead owner's ports are reused, a live one's never", async () => {
+test("port blocks of different sizes from concurrent allocators never overlap; a dead owner's ports are reused, a live one's never", { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" }, async () => {
   const { allocatePorts } = await import("../harness/sandbox.mjs");
   const { fork } = await import("node:child_process");
   // Four processes allocate at once from a narrow range, with mixed sizes.
@@ -227,7 +229,7 @@ test("the port allocation lock waits for a live holder and frees itself when the
   } finally { k.kill("SIGKILL"); fs.rmSync(f, { force: true }); }
 });
 
-test("a failed host-port scan stops the run instead of opening every host listener", async () => {
+test("a failed host-port scan stops the run instead of opening every host listener", { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" }, async () => {
   const { hostPorts } = await import("../harness/sandbox.mjs");
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "lsof-"));
   try {
@@ -237,10 +239,21 @@ test("a failed host-port scan stops the run instead of opening every host listen
     assert.throws(() => hostPorts([], { lsof: fake("exit 2") }), /could not list/);
     assert.throws(() => hostPorts([], { lsof: path.join(d, "missing") }), /could not list/);
     assert.deepEqual(hostPorts([], { lsof: fake("exit 1") }), []); // nothing listening
+    assert.throws(() => hostPorts([], { lsof: fake("echo 'lsof: fatal' >&2; exit 1") }), /could not list/); // exit 1 with an error
     assert.deepEqual(hostPorts([], { lsof: fake("printf 'p1\\nf3\\nn127.0.0.1:4321\\n'") }), [4321]);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
   // The real scan finds a listener this test opens.
   const http = await import("node:http");
   const srv = http.createServer().listen(0, "127.0.0.1"); await new Promise((r) => srv.once("listening", r));
   try { assert.ok(hostPorts().includes(srv.address().port)); } finally { srv.close(); }
+});
+
+test("limits.port_block must leave the run at least one port of its own", () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "pblock-"));
+  try {
+    for (const [v, ok] of [[2, true], [10, true], [1, false], [0, false], [2.5, false], ["10", false]]) {
+      fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify({ limits: { port_block: v } }));
+      if (ok) assert.doesNotThrow(() => loadConfig(d)); else assert.throws(() => loadConfig(d), /port_block/, String(v));
+    }
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
