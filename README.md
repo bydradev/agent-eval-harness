@@ -50,10 +50,10 @@ Every script takes the suite with `--suite <dir>`, or from `EVAL_SUITE`.
 |---|---|
 | `opencode.version`, `opencode.bin` | OpenCode version label and binary (needed for model runs, not self-tests) |
 | `repos_dir` | Where task repositories are checked out (`~` and suite-relative paths work) |
-| `providers.<id>` | `host`, `local`, `remote`: the proxy forwards `/<local>…` to `https://<host>/<remote>…`. `secret`: `{ "keychain": "<service>", "env": "<VAR>" }` |
+| `providers.<id>` | `host`, `local`, `remote`: the proxy forwards `/<local>…` to `https://<host>/<remote>…`. `secret`: `{ "keychain": "<service>", "env": "<VAR>" }`. `routes` (optional): the calls the key is put on, as `"POST chat/completions"` after `local`; default `POST chat/completions`, `responses`, `messages`, `completions` and `GET models` |
 | `default_provider` | Provider for models without their own |
 | `models.<id>` | `provider` (optional), `price` (`in`, `cache`, `out` in $/M tokens; optional `peak_hours_utc` billed 2x on weekdays, `factor`) |
-| `limits` | `max_rss_mb`, `heavy_rss_mb`, `max_minutes`, `check_minutes`, `cpu_cap` |
+| `limits` | `max_rss_mb`, `heavy_rss_mb`, `max_minutes`, `check_minutes`, `cpu_cap`, `port_block` (loopback ports per run, 2 to 1000, default 10: the proxy's and the run's own) |
 | `heavy_repos` | Repositories whose checks start browsers: more memory, one run at a time |
 | `toolchain_read_paths` | Folders under your home a run may read (node, python installs). The `bin/`, `lib/node_modules` and `include/` of the Node running the harness are always allowed (so a Node installed straight into `~/bin` makes all of `~/bin` readable) |
 | `python_venv` | A venv linked into each run's home (optional; a run refuses to start if it isn't a venv) |
@@ -70,13 +70,17 @@ Every script takes the suite with `--suite <dir>`, or from `EVAL_SUITE`.
 
 `tasks/<id>/` holds:
 
-- `task.json`: `repo`, `base_commit` (any git ref), `kind` (`planted` or `replay`), `deliverable` (`code`, `report`, `code+report`, or including `question`), `scenario`, `voice`, `checks`, optional `max_minutes`, and `setup.node_modules` to use a cached `node_modules`.
+- `task.json`: `repo`, `base_commit` (any git ref), `kind` (`planted` or `replay`), `deliverable` (`code`, `report`, `code+report`, or including `question`), `scenario`, `voice`, `checks`, optional `max_minutes`, `setup.node_modules` to use a cached `node_modules`, and `tmp_prefixes`: temp name prefixes the repository's own code needs outside `TMPDIR`, in `/tmp` or the system temp folder (for example `"mytool-"` for `mkdtemp('/tmp/mytool-XXXXXX')`, or `"tmp."` for tests that run `mktemp` with `TMPDIR` cleared), since a run can't otherwise use either.
 - `prompt.md`: the single prompt the model gets.
 - `plant.patch` (planted tasks): applied on top of the base commit to make the starting snapshot. `fix.patch` (optional) is what the oracle applies; otherwise it reverses the plant.
 - `reference.diff` (replays): the merged change, for the oracle and graders. `key.md` (planted): the answer key for graders.
 - `hidden/`: files copied into the workspace before hidden checks run (the model never sees them).
 
 A check is `{ "name", "when": "visible" | "hidden", "cmd" }`, run with `/bin/sh -c` in the workspace. It passes on exit 0. An optional `metric` and `min` read `"<metric>": <n>` from its output. Checks that a `noop` run passes count as guards, not as evidence of a fix.
+
+Each check attempt runs in a new copy of the model's workspace, with the hidden files copied in first. A hidden test still runs in the same process as the code it tests, so a submission written to defeat the tests can do so from inside, for example by exiting 0 when imported or patching the test framework. Read the diffs of passing runs, which blind grading does, and prefer checks that compare outputs from a separate process for tasks where this matters.
+
+A server a task starts (a dev server, Playwright's `webServer`) must listen on a port from `EVAL_PORTS` (comma-separated; `PORT` is the first), or on port 0. Other ports can't be reached in the sandbox. Tasks written for fixed ports such as 3000 need to read `PORT` instead.
 
 ## Running models
 
@@ -104,12 +108,12 @@ node scoring/verdict.mjs      --suite <dir> r1 <model> [reference-model]
 
 Each run gets a random folder under `/private/tmp`, a fresh home and a `sandbox-exec` profile (`harness/sandbox.mjs`).
 
-- **Network:** loopback only. The run's only way out is a local proxy (`harness/model-proxy.mjs`). It forwards model calls to the configured provider for the run's own model only, behind a per-run token. Web traffic gets through only to allowlisted documentation hosts. Code hosts and web search are blocked, and every attempt is logged.
-- **Files:** nothing under your home, `/tmp` or the system temp folders can be read, and neither can the suite, the repositories folder or the harness wherever they are, except the run's folder and the configured toolchains. Writes stay in the run's folder and new temp entries.
+- **Network:** loopback only, and only to the run's own ports: its proxy, its private block (`EVAL_PORTS`, claimed per run so concurrent runs never share one) and the system's random-port range, where servers on port 0 land, minus ports already in use when the run starts. The run's only way out is a local proxy (`harness/model-proxy.mjs`). It forwards model calls (the provider's `routes`) to the configured provider for the run's own model only, behind a per-run token, and removes the key from anything the provider sends back. Web traffic gets through only to allowlisted documentation hosts. Code hosts and web search are blocked, and every attempt is logged.
+- **Files:** nothing under your home, `/tmp` or the system temp folders can be read, and neither can the suite, the repositories folder or the harness wherever they are, except the run's folder and the configured toolchains. Writes stay in the run's folder, which holds its temp folder (`TMPDIR`). `/tmp` and the system temp folder are closed, except new entries named with the task's `tmp_prefixes` and the cache file `xcrun` (behind `/usr/bin/git`) keeps there; entries that already exist are denied by name.
 - **Processes:** no Keychain, clipboard, LaunchServices, `osascript` or `launchctl`. Signals reach only the run's own processes. Memory is watched every second and capped; anything left running is killed.
-- **Evidence:** the diff is taken against a pristine copy of the starting git data, out of the model's reach. Hidden files are re-copied before every hidden check. Everything the harness runs after the model (git for the diff, the checks) finds programs only in folders the run cannot write. `node_modules` is restored from the cache unless the model changed dependencies.
+- **Evidence:** the diff is taken against a pristine copy of the starting git data, out of the model's reach. Each check attempt gets its own copy of the workspace, made after the model's processes are stopped, so nothing a run or an earlier check left running can reach it. Everything the harness runs after the model (git for the diff, the checks) finds programs only in folders the run cannot write. `node_modules` is restored from the cache unless the model changed dependencies.
 
-**Not blocked, only detected and reported:** reading other processes' arguments through `sysctl`, and preference (`cfprefsd`) reads and writes. Running each run as a dedicated macOS user would close both gaps. The default allowlist includes package registries (npm, PyPI), which also serve package archives. Over HTTPS the proxy sees only the host, so a run could download a published release of a task's repository: give the suite its own `web_allowlist` without those hosts when tasks come from published packages. Runs share the machine, so a heavily loaded machine slows them down; each result records the load.
+**Gaps:** a host service that starts after a run began and listens in the random-port range, or on one of the run's own ports, is reachable from that run, and so is a `/tmp` entry another program creates later with one of the task's `tmp_prefixes`, such as a concurrent run of the same task. When a batch is interrupted during its browser check, a browser process that has both left the check's process tree and moved its working folder out of the check's scratch folder isn't found, and keeps running until it exits or is stopped by hand (Chromium does neither). **Not blocked, only detected and reported:** reading other processes' arguments through `sysctl`, and preference (`cfprefsd`) reads and writes. Running each run as a dedicated macOS user would close both gaps. The default allowlist includes package registries (npm, PyPI), which also serve package archives. Over HTTPS the proxy sees only the host, so a run could download a published release of a task's repository: give the suite its own `web_allowlist` without those hosts when tasks come from published packages. Runs share the machine, so a heavily loaded machine slows them down; each result records the load.
 
 ## API keys
 

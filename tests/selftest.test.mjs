@@ -53,3 +53,43 @@ test("a detached process left by a check can't change a later check's hidden tes
   const r = runWith([{ name: "plant", when: "visible", cmd: evil }, { name: "mean-hidden", when: "hidden", cmd: "sleep 6 && node --test" }]);
   assert.equal(r.checks.find((c) => c.name === "mean-hidden").pass, false); // noop leaves the bug: the real hidden test fails
 });
+
+test("an interrupted run lists every folder it made for batch.mjs, and removes them itself", darwin, async () => {
+  const { spawn } = await import("node:child_process");
+  execFileSync(path.join(HARNESS, "examples", "make-example-repo.sh"), { stdio: "ignore" });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "intr-"));
+  let p = null, gone = null, stop = async () => {};
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(suite, "eval.config.json"), "utf8"));
+    fs.writeFileSync(path.join(tmp, "eval.config.json"), JSON.stringify({ ...cfg, repos_dir: path.join(suite, "repos") }));
+    fs.cpSync(path.join(suite, "tasks", "E1"), path.join(tmp, "tasks", "E3"), { recursive: true });
+    const tf = path.join(tmp, "tasks", "E3", "task.json");
+    // A slow check: the run is interrupted while it runs.
+    fs.writeFileSync(tf, JSON.stringify({ ...JSON.parse(fs.readFileSync(tf, "utf8")), checks: [{ name: "slow", cmd: "sleep 60", when: "visible" }] }));
+    const list = path.join(tmp, "scratch.txt");
+    p = spawn(process.execPath, [path.join(HARNESS, "harness", "run.mjs"), "--suite", tmp, "E3", "noop", "1"], { stdio: "ignore", env: { PATH: process.env.PATH, HOME: process.env.HOME, EVAL_SCRATCH_LIST: list } });
+    gone = new Promise((r) => p.on("exit", r));
+    // SIGTERM, then SIGKILL after 8 s; returns once the run has exited.
+    stop = async () => {
+      if (p.exitCode !== null || p.signalCode !== null) return;
+      p.kill("SIGTERM");
+      if (await Promise.race([gone.then(() => true), new Promise((r) => setTimeout(() => r(false), 8000))])) return;
+      p.kill("SIGKILL"); await gone;
+    };
+    const listed = () => (fs.existsSync(list) ? fs.readFileSync(list, "utf8").split("\n").filter(Boolean) : []);
+    // Model folder, check copy, then the check attempt's folder.
+    // Each sandbox start compiles the profile (seconds), so the check can take a while to start.
+    for (let i = 0; i < 1800 && listed().length < 3; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(listed().length >= 3, `listed: ${listed()}`);
+    await new Promise((r) => setTimeout(r, 500));
+    await stop();
+    for (const d of listed()) assert.equal(fs.existsSync(d), false, `left behind: ${d}`);
+  } finally {
+    // A failed assertion above leaves the run going: stop it before removing its suite.
+    await stop();
+    // A run killed outright can't remove its folders (batch.mjs does that from the list).
+    const list = path.join(tmp, "scratch.txt");
+    if (fs.existsSync(list)) for (const d of fs.readFileSync(list, "utf8").split("\n").filter(Boolean)) fs.rmSync(d, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -13,10 +13,12 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { startModelProxy, isModelRow } from "./model-proxy.mjs";
-import { profile, hostPorts, TMP } from "./sandbox.mjs";
+import { profile, allocatePorts, TMP } from "./sandbox.mjs";
+import { dependenciesChanged } from "./deps.mjs";
+import { exited } from "./proc.mjs";
 import { loadSuite, providerFor, runReadPaths, HARNESS } from "./config.mjs";
 import { resolveSecret } from "./secrets.mjs";
-import { CODE_HOSTS, SEARCH_HOSTS, HARNESS_HOSTS, reportableIgnored } from "./hosts.mjs";
+import { CODE_HOSTS, SEARCH_HOSTS, HARNESS_HOSTS, ignoredPaths } from "./hosts.mjs";
 import crypto from "node:crypto";
 import os from "node:os";
 
@@ -53,7 +55,19 @@ const mark = crypto.randomBytes(8).toString("hex");
 // The model API path on the proxy starts with this token: another run's
 // leftover process can't use this run's proxy.
 const proxyToken = crypto.randomBytes(8).toString("hex");
-fs.writeFileSync(sbxNote, sbx + "\n");
+// Every folder this run makes outside runDir is noted before it is made: in
+// sandbox-path.txt (the next run of this task removes leftovers) and, under
+// batch.mjs, in its EVAL_SCRATCH_LIST, so batch can remove them if this
+// process is killed outright.
+const noteRoot = (d) => { fs.appendFileSync(sbxNote, d + "\n"); if (process.env.EVAL_SCRATCH_LIST) fs.appendFileSync(process.env.EVAL_SCRATCH_LIST, d + "\n"); };
+// Tests can leave folders without permissions (chmod 000): restore them first.
+const removeRoots = () => {
+  const roots = fs.existsSync(sbxNote) ? fs.readFileSync(sbxNote, "utf8").split("\n").filter(Boolean) : [];
+  for (const d of roots) { try { execFileSync("chmod", ["-R", "u+rwx", d], { stdio: "ignore" }); } catch {} try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { console.error(`could not remove ${d}: ${e.message}`); } }
+  fs.rmSync(sbxNote, { force: true });
+};
+fs.writeFileSync(sbxNote, "");
+noteRoot(sbx);
 // A task with no repository (the smoke test) gets an empty project.
 const ws = path.join(sbx, task.repo || "project");
 const home = path.join(sbx, "home");
@@ -240,16 +254,20 @@ const callStats = () => {
 // Keychain first, then the environment, then the suite's 0600 .env.
 const key = selfTest ? "none" : resolveSecret(upstream.secret, { suiteDir: root }).value;
 const proxyLog = path.join(runDir, "proxy-log.jsonl");
-const proxy = await startModelProxy(key, { model, upstream, webHosts: C.webHosts, token: proxyToken, log: (x) => fs.appendFileSync(proxyLog, JSON.stringify({ t: new Date().toISOString(), ...x }) + "\n") });
+// The run's private loopback ports: the proxy on the first, the rest for the
+// model's and the checks' own servers (EVAL_PORTS, PORT).
+const portBlock = allocatePorts(C.limits.port_block);
+process.on("exit", () => portBlock.release());
+const runPorts = portBlock.ports.slice(1);
+const portEnv = { EVAL_PORTS: runPorts.join(","), PORT: String(runPorts[0]) };
+const proxy = await startModelProxy(key, { port: portBlock.ports[0], model, upstream, webHosts: C.webHosts, token: proxyToken, ...(upstream.routes ? { routes: upstream.routes } : {}), log: (x) => fs.appendFileSync(proxyLog, JSON.stringify({ t: new Date().toISOString(), ...x }) + "\n") });
 const configText = JSON.stringify(config).replace("PROXY_PORT", String(proxy.port));
 fs.writeFileSync(path.join(runDir, "opencode-config.json"), JSON.stringify(JSON.parse(configText), null, 1));
-// New /tmp entries are allowed in the sandbox (existing ones are not); they
-// are left in place, and every later run is denied them by name.
-// Profile: written now that the proxy's port is known; every other port
-// something listens on (host services, other runs) is blocked.
-const blockPorts = hostPorts([proxy.port]);
+// Profile: loopback to the proxy and the run's ports (and the random-port
+// range, minus ports something listens on now).
 const readPaths = runReadPaths(C);
-const sbText = profile({ runSbx: sbx, proxyPort: proxy.port, blockPorts, readPaths, pwBrowsers, denyPaths: [root, C.reposDir, HARNESS] });
+const tmpPrefixes = task.tmp_prefixes || [];
+const sbText = profile({ runSbx: sbx, ports: portBlock.ports, readPaths, pwBrowsers, tmpPrefixes, denyPaths: [root, C.reposDir, HARNESS] });
 fs.writeFileSync(sbProfile, sbText);
 // OpenCode's package cache, cloned copy-on-write into the sandbox.
 const ocCache = path.join(home, ".cache");
@@ -276,7 +294,7 @@ const ocEnv = {
   OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DISABLE_EXTERNAL_SKILLS: "1", OPENCODE_DISABLE_AUTOUPDATE: "1",
   OPENCODE_DISABLE_LSP_DOWNLOAD: "1",
   GH_TOKEN: "", GITHUB_TOKEN: "",
-  LANG: C.locale, TERM: "dumb", CI: "", TMPDIR: tmpDir, SESSION_TAG: mark,
+  LANG: C.locale, TERM: "dumb", CI: "", TMPDIR: tmpDir, SESSION_TAG: mark, ...portEnv,
 };
 
 // 3. Run with a memory watchdog over the whole process tree.
@@ -319,7 +337,7 @@ const rssOf = (pids) => { if (!pids.length) return 0; try { return Math.round(sh
 let current = null;
 const killTree = (p, sig = "SIGTERM") => { for (const pid of tree(p.pid).pids.reverse()) { try { process.kill(pid, sig); } catch {} try { process.kill(-pid, sig); } catch {} } };
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => {
-  if (current) { const c = current; killTree(c); reap(); setTimeout(() => { killTree(c, "SIGKILL"); reap(); process.exit(130); }, 3000); } else { reap(); process.exit(130); }
+  if (current) { const c = current; killTree(c); reap(); setTimeout(() => { killTree(c, "SIGKILL"); reap(); removeRoots(); process.exit(130); }, 3000); } else { reap(); removeRoots(); process.exit(130); }
 });
 // A crash in the harness still stops everything the run started.
 for (const ev of ["uncaughtException", "unhandledRejection"]) process.on(ev, (e) => { console.error(e); if (current) killTree(current, "SIGKILL"); reap(); process.exit(1); });
@@ -343,7 +361,9 @@ const runOnce = (extra, text) => new Promise((resolve) => {
     if (mb > maxRssMb && !killed) { killed = `rss ${mb} MB > ${maxRssMb} MB`; killTree(p); reap(); later(() => { killTree(p, "SIGKILL"); reap(); }); }
   }, 1000);
   const timer = setTimeout(() => { killed = `timeout ${maxMinutes} min`; killTree(p); later(() => killTree(p, "SIGKILL")); }, Math.max(1000, maxMs + waitedMs - (Date.now() - started)));
-  p.on("close", (code, signal) => {
+  // Exited in time: the limit no longer applies while its output drains.
+  p.on("exit", () => clearTimeout(timer));
+  exited(p).then(({ code, signal }) => {
     closed = true; clearInterval(watch); clearTimeout(timer); current = null;
     // Reap anything the run left behind (dev servers, test watchers, opencode serve).
     for (const pid of lastTree) if (pid !== p.pid) { try { process.kill(pid, "SIGKILL"); } catch {} }
@@ -402,8 +422,8 @@ const intact0 = rootsOk();
 // a process of the model's that escaped reap() can't read or change the
 // copy, and file handles it kept open point at the original.
 const csbx = path.join(TMP, crypto.randomBytes(5).toString("hex"));
+noteRoot(csbx);
 fs.mkdirSync(csbx, { mode: 0o700 });
-fs.appendFileSync(sbxNote, csbx + "\n");
 const cws = path.join(csbx, path.basename(ws));
 scanRoots.push(csbx);
 // cp -R copies a symlink as a link (never what it points to); -c clones.
@@ -421,13 +441,15 @@ const diff = intact ? gitP("diff", "--cached", "--no-ext-diff", "--no-textconv",
 fs.writeFileSync(path.join(runDir, "model.diff"), diff);
 // The run's profile opened on another folder: the copy (for the harness's own
 // sandboxed git below) or one check attempt's folder.
-const profileFor = (dir) => profile({ runSbx: dir, proxyPort: proxy.port, blockPorts, readPaths, pwBrowsers, denyPaths: [root, C.reposDir, HARNESS] });
+// Checks: the run's ports, not the proxy's (it is closed by then).
+const profileFor = (dir) => profile({ runSbx: dir, ports: runPorts, readPaths, pwBrowsers, tmpPrefixes, denyPaths: [root, C.reposDir, HARNESS] });
 const copyProfile = path.join(runDir, "sandbox-copy.sb");
 fs.writeFileSync(copyProfile, profileFor(csbx));
 // Files the repo's .gitignore hides from the diff but which checks still see.
 let ignored = [];
-if (intact) try { ignored = gitP("status", "--ignored", "--porcelain").split("\n").filter((l) => l.startsWith("!! ")).map((l) => l.slice(3)).filter(reportableIgnored); } catch {}
-const changed = intact ? gitP("diff", "--cached", "--no-ext-diff", "--name-only", snapshot).trim().split("\n").filter(Boolean) : [];
+if (intact) try { ignored = ignoredPaths(gitP("status", "--ignored", "--porcelain", "-z")); } catch {}
+// -z: names as they are (unquoted), so a non-ASCII path still matches.
+const changed = intact ? gitP("diff", "--cached", "--no-ext-diff", "--name-only", "-z", snapshot).split("\0").filter(Boolean) : [];
 // Commits the model made: read inside the sandbox, from its own .git.
 let committed = "0";
 if (intact) try { committed = sh("/usr/bin/sandbox-exec", ["-f", copyProfile, "/usr/bin/git", "-c", "core.fsmonitor=", "--no-replace-objects", "-C", cws, "rev-list", "--count", `${snapshot}..HEAD`], { env: { PATH: "/usr/bin:/bin", HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim(); } catch {}
@@ -437,7 +459,7 @@ if (intact) try { committed = sh("/usr/bin/sandbox-exec", ["-f", copyProfile, "/
 const runCheck = (c) => new Promise((resolve) => {
   if (!rootsOk()) return resolve({ name: c.name, when: c.when, pass: false, exit: null, killed: rootsBroken, peak_rss_mb: 0, seconds: 0, tail: "not run: the sandbox folder was replaced" });
   const t0 = Date.now();
-  const p = spawn("/usr/bin/sandbox-exec", ["-f", att.profile, "/bin/sh", "-c", c.cmd], { cwd: att.ws, env: { SESSION_TAG: mark, PATH: checkPath, NODE_OPTIONS: `--require=${att.cpuCap}`, HOME: att.home, ...(pwBrowsers ? { PLAYWRIGHT_BROWSERS_PATH: pwBrowsers } : {}), LANG: C.locale, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0", TMPDIR: att.tmp, SNAPSHOT: snapshot, MODEL_DIFF: att.modelDiff }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const p = spawn("/usr/bin/sandbox-exec", ["-f", att.profile, "/bin/sh", "-c", c.cmd], { cwd: att.ws, env: { SESSION_TAG: mark, PATH: checkPath, NODE_OPTIONS: `--require=${att.cpuCap}`, HOME: att.home, ...(pwBrowsers ? { PLAYWRIGHT_BROWSERS_PATH: pwBrowsers } : {}), LANG: C.locale, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0", TMPDIR: att.tmp, SNAPSHOT: snapshot, MODEL_DIFF: att.modelDiff, ...portEnv }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   current = p;
   let out = "", killed = null, peak = 0, tick = 0, stray = [], closed = false;
   const later = (f) => setTimeout(() => { if (!closed) f(); }, 5000);
@@ -450,7 +472,9 @@ const runCheck = (c) => new Promise((resolve) => {
     if (mb > maxRssMb && !killed) { killed = `rss ${mb} MB`; killTree(p); reap(); later(() => { killTree(p, "SIGKILL"); reap(); }); }
   }, 1000);
   const timer = setTimeout(() => { killed = `timeout ${C.limits.check_minutes} min`; killTree(p); later(() => killTree(p, "SIGKILL")); }, C.limits.check_minutes * 60 * 1000);
-  p.on("close", (code) => {
+  // Exited in time: the limit no longer applies while its output drains.
+  p.on("exit", () => clearTimeout(timer));
+  exited(p).then(({ code }) => {
     closed = true; clearInterval(watch); clearTimeout(timer); current = null;
     for (const pid of tree(p.pid).pids) if (pid !== p.pid) { try { process.kill(pid, "SIGKILL"); } catch {} }
     reap();
@@ -477,8 +501,8 @@ await proxy.close();
 let att = null;
 const startAttempt = () => {
   const dir = path.join(TMP, crypto.randomBytes(5).toString("hex"));
+  noteRoot(dir); scanRoots.push(dir);
   fs.mkdirSync(dir, { mode: 0o700 });
-  fs.appendFileSync(sbxNote, dir + "\n"); scanRoots.push(dir);
   const a = { dir, ws: path.join(dir, path.basename(cws)), home: path.join(dir, "home"), tmp: path.join(dir, "tmp"), prot: path.join(dir, "diff"), profile: path.join(runDir, "sandbox-checks.sb") };
   if (intact) sh("/bin/cp", ["-cR", cws, a.ws]); else fs.mkdirSync(a.ws);
   for (const d of [a.home, a.tmp, a.prot]) fs.mkdirSync(d);
@@ -499,14 +523,7 @@ const endAttempt = () => {
 // runner) would go unseen: re-clone it unless the model changed the lockfile.
 let depsChanged = false;
 if (task.setup?.node_modules && intact) {
-  // Only dependency changes count: a new npm script doesn't change node_modules.
-  const depKeys = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "overrides", "workspaces", "packageManager"];
-  const deps = (text) => { try { const j = JSON.parse(text); return JSON.stringify(depKeys.map((k) => j[k] ?? null)); } catch { return "unparsable"; } };
-  depsChanged = changed.some((f) => /(^|\/)package-lock\.json$/.test(f)) || changed.filter((f) => /(^|\/)package\.json$/.test(f)).some((f) => {
-    let before = ""; try { before = gitP("show", `${snapshot}:${f}`); } catch {}
-    const after = fs.existsSync(path.join(cws, f)) ? fs.readFileSync(path.join(cws, f), "utf8") : "";
-    return deps(before) !== deps(after);
-  });
+  depsChanged = dependenciesChanged(changed, gitP, snapshot);
   // A recheck can't rebuild the model's node_modules: its result is marked.
   if (!depsChanged) {
     fs.renameSync(path.join(cws, "node_modules"), path.join(csbx, "node_modules.model"));
@@ -582,11 +599,7 @@ reap();
 fs.rmSync(pristine, { recursive: true, force: true }); fs.rmSync(path.join(runDir, ".pristine-index"), { force: true });
 const db = path.join(home, "data", "opencode");
 if (rootsOk() && fs.existsSync(db)) sh("cp", ["-R", db, path.join(runDir, "opencode-data")]);
-// Tests can leave folders without permissions (chmod 000): restore them first,
-// or the removal fails and the run exits with an error after its result.
-for (const d of [sbx, csbx]) try { execFileSync("chmod", ["-R", "u+rwx", d], { stdio: "ignore" }); } catch {}
-for (const d of [sbx, csbx]) try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { console.error(`could not remove ${d}: ${e.message}`); }
-fs.rmSync(sbxNote, { force: true });
+removeRoots();
 console.log(`${model.padEnd(20)} ${taskId.padEnd(4)} t${trial} ${String(seconds).padStart(4)}s steps ${String(result.steps).padStart(3)} files ${changed.length} ${checks.map((c) => `${c.name}:${c.pass ? "ok" : "FAIL"}`).join(" ")}${result.killed ? " KILLED " + result.killed : ""} rss ${result.peak_rss_mb}MB${result.errors.length ? " ERR " + result.errors[0].slice(0, 120) : ""}`);
 // Idle keep-alive connections (model API, web) would hold the process open.
 process.exitCode = 0; setTimeout(() => process.exit(0), 100).unref();

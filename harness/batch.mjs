@@ -16,7 +16,9 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { loadSuite, providerFor, HARNESS } from "./config.mjs";
+import { exited, killTree, killInRoots } from "./proc.mjs";
 
 const { suite: C, args } = loadSuite();
 const [modelsArg, trialsArg] = args;
@@ -55,16 +57,58 @@ const cases = (process.env.TASKS ? process.env.TASKS.split(",") : fs.readdirSync
 let queue = [];
 for (let t = 1; t <= trials; t++) for (const c of cases) for (const a of arms)
   if (!fs.existsSync(path.join(runs, a, c, `t${t}`, "result.json"))) queue.push({ c, a, t });
+const running = new Map(); // child -> job (null for a startup step)
+// Interrupted: start nothing more (no new runs, no retries), stop the running
+// ones and wait for them to exit (at most 30 s, then force them).
+let shuttingDown = false;
+const onSignal = () => {
+  if (shuttingDown) return;
+  shuttingDown = true; queue = [];
+  for (const p of running.keys()) p.kill("SIGTERM");
+  log("batch interrupted");
+  setTimeout(() => { for (const [p, job] of running) { if (job === null) killStartup(p); else p.kill("SIGKILL"); } process.exit(130); }, 30000).unref();
+};
+process.on("SIGINT", onSignal); process.on("SIGTERM", onSignal);
+// Startup steps (browser check, smoke runs) as children the interrupt
+// handler can stop, like the runs themselves.
+// A step that outlives its time limit is asked to stop (SIGTERM: it cleans
+// up), then after 10 s killed with its whole tree; scratch folders it listed
+// in EVAL_SCRATCH_LIST are removed either way.
+const scratchLists = new Map();
+const TMP_LISTS = fs.mkdtempSync(path.join(os.tmpdir(), "eval-batch-"));
+process.on("exit", () => fs.rmSync(TMP_LISTS, { recursive: true, force: true }));
+const removeScratch = (p) => {
+  const list = scratchLists.get(p);
+  if (!list) return;
+  const dirs = (fs.existsSync(list) ? fs.readFileSync(list, "utf8") : "").split("\n").filter(Boolean);
+  // Anything still working inside them (a detached browser or server) goes too.
+  if (dirs.length && !killInRoots(dirs)) log(`startup cleanup incomplete: processes in ${dirs.join(", ")} may still run`);
+  for (const d of dirs) { try { execFileSync("chmod", ["-R", "u+rwx", d], { stdio: "ignore" }); } catch {} fs.rmSync(d, { recursive: true, force: true }); }
+  fs.rmSync(list, { force: true });
+};
+// Only while it runs: after it exits its pid may belong to something else.
+const killStartup = (p) => { if (p.exitCode === null && p.signalCode === null) killTree(p.pid); removeScratch(p); };
+const startupStep = (args, timeoutMs) => new Promise((resolve) => {
+  const list = path.join(TMP_LISTS, `scratch-${process.pid}-${scratchLists.size}.txt`);
+  const p = spawn(process.execPath, args, { cwd: root, env: { ...childEnv, EVAL_SCRATCH_LIST: list }, stdio: ["ignore", "pipe", "pipe"] });
+  running.set(p, null); scratchLists.set(p, list);
+  let stdout = "", stderr = "";
+  p.stdout.on("data", (d) => (stdout += d)); p.stderr.on("data", (d) => (stderr += d));
+  let hard;
+  const t = setTimeout(() => { p.kill("SIGTERM"); hard = setTimeout(() => killStartup(p), 10000); }, timeoutMs);
+  exited(p).then(({ code }) => { clearTimeout(t); clearTimeout(hard); removeScratch(p); running.delete(p); if (shuttingDown) process.exit(130); resolve({ status: code, stdout, stderr }); });
+});
 // Browsers must launch inside the sandbox (no model call).
 {
-  const r = (await import("node:child_process")).spawnSync(process.execPath, [path.join(HARNESS, "harness", "browser-check.mjs"), "--suite", root], { cwd: root, env: childEnv, encoding: "utf8", timeout: 15 * 60 * 1000 });
+  // EVAL_BROWSER_CHECK: another script in its place (tests use a stand-in that hangs).
+  const r = await startupStep([process.env.EVAL_BROWSER_CHECK || path.join(HARNESS, "harness", "browser-check.mjs"), "--suite", root], Number(process.env.EVAL_STARTUP_TIMEOUT_MS) || 15 * 60 * 1000);
   log(`browser check: ${r.status === 0 ? "ok" : "FAILED"} ${(r.stdout || "").trim().replace(/\n/g, "; ")}`);
   if (r.status !== 0) { console.error(`browser check failed; see ${logFile}`); process.exit(1); }
 }
 // Smoke test per model first: one short prompt through the sandbox and proxy.
 for (const a of arms) {
   if (["oracle", "noop"].includes(a)) continue;
-  const r = (await import("node:child_process")).spawnSync(process.execPath, runArgs("_smoke", a, "1"), { cwd: root, env: childEnv, encoding: "utf8", timeout: 10 * 60 * 1000 });
+  const r = await startupStep(runArgs("_smoke", a, "1"), 10 * 60 * 1000);
   const f = path.join(runs, a, "_smoke", "t1");
   const res = fs.existsSync(path.join(f, "result.json")) ? JSON.parse(fs.readFileSync(path.join(f, "result.json"), "utf8")) : null;
   const msg = fs.existsSync(path.join(f, "final-message.md")) ? fs.readFileSync(path.join(f, "final-message.md"), "utf8") : "";
@@ -77,7 +121,6 @@ for (const a of arms) {
 }
 log(`start: ${queue.length} runs, JOBS=${JOBS} PER_ARM=${PER_ARM} GAP_S=${GAP_S} MIN_FREE=${MIN_FREE}% CRITICAL=${CRITICAL}% BROWSER_JOBS=${BROWSER_JOBS} MAX_RSS_MB=${process.env.MAX_RSS_MB || C.limits.max_rss_mb}`);
 
-const running = new Map(); // child -> job
 const lastStart = {};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let lowSince = 0;
@@ -119,17 +162,6 @@ const start = (job) => {
   });
 };
 
-// Interrupted: start nothing more (no new runs, no retries), stop the running
-// ones and wait for them to exit (at most 30 s, then force them).
-let shuttingDown = false;
-const onSignal = () => {
-  if (shuttingDown) return;
-  shuttingDown = true; queue = [];
-  for (const p of running.keys()) p.kill("SIGTERM");
-  log("batch interrupted");
-  setTimeout(() => { for (const p of running.keys()) p.kill("SIGKILL"); process.exit(130); }, 30000).unref();
-};
-process.on("SIGINT", onSignal); process.on("SIGTERM", onSignal);
 
 while (queue.length || running.size) {
   const free = freePct();
