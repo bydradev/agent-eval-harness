@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { HARNESS } from "../harness/config.mjs";
+import { tempDir } from "./tmp.mjs";
 
 const suite = path.join(HARNESS, "examples", "suite");
 const run = (model) => {
@@ -28,7 +29,7 @@ test("example suite: oracle passes, noop fails the hidden check", { skip: proces
 // the model wrote) and returns the result.
 function runWith(checks) {
   execFileSync(path.join(HARNESS, "examples", "make-example-repo.sh"), { stdio: "ignore" });
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "adv-"));
+  const tmp = tempDir("adv-");
   const cfg = JSON.parse(fs.readFileSync(path.join(suite, "eval.config.json"), "utf8"));
   fs.writeFileSync(path.join(tmp, "eval.config.json"), JSON.stringify({ ...cfg, repos_dir: path.join(suite, "repos") }));
   fs.cpSync(path.join(suite, "tasks", "E1"), path.join(tmp, "tasks", "E2"), { recursive: true });
@@ -40,7 +41,7 @@ function runWith(checks) {
 const darwin = { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" };
 
 test("a check that swaps its workspace for a symlink writes nothing outside the sandbox", darwin, () => {
-  const target = fs.mkdtempSync(path.join(os.tmpdir(), "target-"));
+  const target = tempDir("target-");
   const r = runWith([{ name: "swap", when: "visible", cmd: `cd .. && mv calc calc.moved && ln -s ${target} calc` }, { name: "mean-hidden", when: "hidden", cmd: "node --test" }]);
   assert.deepEqual(fs.readdirSync(target), []);
   assert.equal(r.checks.find((c) => c.name === "mean-hidden").pass, false);

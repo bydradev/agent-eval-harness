@@ -4,9 +4,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { suiteArgs, loadConfig, providerFor, tierOf, runReadPaths, HARNESS } from "../harness/config.mjs";
+import { tempDir } from "./tmp.mjs";
 
 const tmpSuite = (config) => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "suite-"));
+  const d = tempDir("suite-");
   fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify(config));
   return d;
 };
@@ -41,7 +42,7 @@ test("models route to their provider or the default", () => {
 
 test("run read paths: Node's bin and lib/node_modules, never its whole prefix", () => {
   const c = loadConfig(tmpSuite({ toolchain_read_paths: ["~/tools"] }));
-  const fake = fs.mkdtempSync(path.join(os.tmpdir(), "home-"));
+  const fake = tempDir("home-");
   fs.mkdirSync(path.join(fake, "bin")); fs.writeFileSync(path.join(fake, "bin", "node"), "");
   const p = runReadPaths(c, path.join(fake, "bin", "node"));
   const real = fs.realpathSync(fake);

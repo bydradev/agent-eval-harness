@@ -12,6 +12,8 @@ Nothing.
 
 ## Done
 
+- 2026-12-10: #7, `npm test` removes the temp folders it makes
+  (`tests/tmp.mjs`), pass or fail.
 - 2026-12-09: batches run an oracle preflight per task, after a missing
   `tmp_prefixes` entry failed one visible test in every run of four
   private-suite tasks. No issue: the operator asked for the fix without one.
@@ -27,8 +29,7 @@ Nothing.
 
 ## Open follow-ups
 
-- 2026-12-08: #7, `npm test` leaves its temporary suites in the system temp
-  folder.
+Nothing.
 
 ## Not set up yet
 
