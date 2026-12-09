@@ -39,9 +39,9 @@ test("a check that fails with the reference fix stops the batch before any run, 
     const b = batch(d);
     assert.equal(b.status, 1, b.stderr);
     assert.match(b.stderr, /oracle preflight failed for E1/);
-    assert.match(log(d), /oracle preflight FAILED for E1: with the reference fix: env-broken failed; evidence in /);
+    assert.match(log(d), /oracle preflight FAILED for E1: with the reference fix: env-broken failed; evidence in .*, output in .*\.output\.txt/);
     assert.equal(fs.existsSync(path.join(d, "runs", "noop", "E1")), false, "no run started");
-    const kept = fs.readdirSync(path.join(d, "runs", "_preflight")).filter((n) => n.startsWith("attempt-"));
+    const kept = fs.readdirSync(path.join(d, "runs", "_preflight")).filter((n) => n.startsWith("attempt-") && !n.endsWith(".txt"));
     assert.equal(kept.length, 1);
     assert.ok(fs.existsSync(path.join(d, "runs", "_preflight", kept[0], "result.json")));
     assert.deepEqual(fs.readdirSync(path.join(d, "runs", "_preflight")).filter((n) => n.startsWith("pass-")), []);
@@ -93,7 +93,10 @@ test("two checks with one name stop the run, so one pass can't stand for both", 
     const t = JSON.parse(fs.readFileSync(path.join(d, "tasks", "E1", "task.json"), "utf8"));
     assert.ok(t.checks.filter((c) => c.name === "mean-hidden").length === 2, "fixture: E1 has a check of that name");
     assert.equal(batch(d).status, 1);
-    assert.match(log(d), /two checks are named "mean-hidden"/);
+    assert.match(log(d), /two checks are named "mean-hidden"; names must be unique; output in /);
+    const out = fs.readdirSync(path.join(d, "runs", "_preflight")).filter((n) => n.endsWith(".output.txt"));
+    assert.equal(out.length, 1);
+    assert.match(fs.readFileSync(path.join(d, "runs", "_preflight", out[0]), "utf8"), /two checks are named/);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 

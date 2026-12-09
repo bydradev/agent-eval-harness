@@ -138,7 +138,9 @@ if (process.env.ORACLE_PREFLIGHT !== "0") {
       const out = (r.stderr || r.stdout || "").trim().split("\n");
       const why = !res ? (out.findLast((l) => /^\w*Error\b/.test(l)) || out.slice(-3).join(" | ") || `exit ${r.status}, no result`)
         : res.infra_error || (problems.length ? `with the reference fix: ${problems.join(", ")}` : `exit ${r.status}, ${got.length} of ${want.length} checks reported`);
-      log(`oracle preflight FAILED for ${c}: ${why}; evidence in ${dir}. Not starting.`);
+      // The run's own output too: it may have stopped before making its folder.
+      const outFile = `${dir}.output.txt`; fs.writeFileSync(outFile, `exit ${r.status}\n--- stdout\n${r.stdout}\n--- stderr\n${r.stderr}`);
+      log(`oracle preflight FAILED for ${c}: ${why}; ${fs.existsSync(dir) ? `evidence in ${dir}, ` : ""}output in ${outFile}. Not starting.`);
       console.error(`oracle preflight failed for ${c}; see ${logFile}`);
       process.exit(1);
     }
