@@ -18,7 +18,6 @@ Nothing.
   names, personal addresses and keys, and so were the logs of every
   Actions run that has them (106 of 152; the other 46 were skipped): none
   found.
-
 - 2026-12-09: batches run an oracle preflight per task, after a missing
   `tmp_prefixes` entry failed one visible test in every run of four
   private-suite tasks. No issue: the operator asked for the fix without one.
