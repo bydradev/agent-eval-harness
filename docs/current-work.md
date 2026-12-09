@@ -15,7 +15,9 @@ Nothing.
 - 2026-12-10: Apache-2.0 licence (as the operator's other public
   repositories), `SECURITY.md` and `CONTRIBUTING.md`, ahead of making the
   repository public. History, PRs, issues and comments checked for private
-  names, personal addresses and keys: none found.
+  names, personal addresses and keys, and so were the logs of every
+  Actions run that has them (106 of 152; the other 46 were skipped): none
+  found.
 
 - 2026-12-09: batches run an oracle preflight per task, after a missing
   `tmp_prefixes` entry failed one visible test in every run of four
@@ -37,8 +39,12 @@ Nothing.
 
 ## Not set up yet
 
-- 2026-12-10: the repository is still private. Before making it public,
-  turn on private vulnerability reporting (Settings, Security), which
-  `SECURITY.md` names as the only security channel.
-- 2026-12-08: no CI test workflow. `npm test` runs on a developer's Mac only:
-  the self-test needs macOS `sandbox-exec` (`tests/selftest.test.mjs`).
+- 2026-12-10: the repository is still private. Right after making it
+  public, turn on private vulnerability reporting (Settings, Security; GitHub
+  offers it for public repositories only, and the API returns 404 for this
+  one while it is private), since `SECURITY.md` names it as the only
+  security channel. Then check that a signed-out visitor sees **Report a
+  vulnerability** under the Security tab.
+- 2026-12-08: no CI test workflow. Full coverage needs macOS: the sandbox
+  self-tests (`tests/selftest.test.mjs`) use `sandbox-exec` and skip
+  elsewhere.
