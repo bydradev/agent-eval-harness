@@ -4,11 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveSecret, keychainLookup, parseDotenv } from "../harness/secrets.mjs";
+import { tempDir } from "./tmp.mjs";
 
 const spec = { keychain: "svc", env: "EX_KEY" };
 const found = (v) => () => v;
 const missing = () => { throw new Error("not found"); };
-const suite = (text, mode) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "sec-")); if (text !== undefined) { fs.writeFileSync(path.join(d, ".env"), text); fs.chmodSync(path.join(d, ".env"), mode); } return d; };
+const suite = (text, mode) => { const d = tempDir("sec-"); if (text !== undefined) { fs.writeFileSync(path.join(d, ".env"), text); fs.chmodSync(path.join(d, ".env"), mode); } return d; };
 
 test("keychain first", () => {
   const r = resolveSecret(spec, { platform: "darwin", run: found("from-keychain\n"), env: { EX_KEY: "from-env" }, suiteDir: suite("EX_KEY=from-file\n", 0o600) });

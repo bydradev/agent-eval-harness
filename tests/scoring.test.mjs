@@ -5,12 +5,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { HARNESS } from "../harness/config.mjs";
+import { tempDir } from "./tmp.mjs";
 
 const node = (script, args) => execFileSync(process.execPath, [path.join(HARNESS, "scoring", script), ...args], { encoding: "utf8" });
 const result = (n, pass, extra = {}) => ({ task: "T1", trial: n, checks: [{ name: "fix", when: "hidden", pass, exit: pass ? 0 : 1, tail: "" }], changed_files: ["a"], lines_changed: 1, commits_made: 0, final_message_chars: 300, steps: 1, seconds: 60, killed: null, errors: [], tokens: {}, tool_counts: {}, ...extra });
 
 function suite() {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "score-"));
+  const d = tempDir("score-");
   fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify({ models: { "vendor/model": { price: { in: 1, cache: 0, out: 1 } } } }));
   fs.mkdirSync(path.join(d, "tasks", "T1"), { recursive: true });
   fs.writeFileSync(path.join(d, "tasks", "T1", "task.json"), JSON.stringify({ repo: "r", deliverable: "code", kind: "planted", checks: [{ name: "fix", when: "hidden", cmd: "true" }] }));
