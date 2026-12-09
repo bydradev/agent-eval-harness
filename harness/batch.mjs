@@ -123,16 +123,17 @@ if (process.env.ORACLE_PREFLIGHT !== "0") {
     const marker = path.join(pre, `pass-${c}-${key}`);
     if (fs.existsSync(marker)) continue;
     stopNow("before the oracle preflight");
-    const dir = path.join(pre, `${c}-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
+    // A plain name whatever the task is called (the task id goes in the log).
+    const dir = path.join(pre, `attempt-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
     const r = await startupStep(runArgs(c, "oracle", "1"), 60 * 60 * 1000, { EVAL_RUN_DIR: dir });
     const f = path.join(dir, "result.json");
     let res = null; try { res = JSON.parse(fs.readFileSync(f, "utf8")); } catch {}
     const want = JSON.parse(fs.readFileSync(path.join(root, "tasks", c, "task.json"), "utf8")).checks.map((x) => x.name);
     const got = res?.checks ?? [];
-    const problems = [
+    const problems = [...new Set([
       ...want.filter((n) => !got.some((x) => x.name === n && x.pass)).map((n) => `${n} failed`),
-      ...got.filter((x) => x.flaky).map((x) => `${x.name} flaky`),
-    ];
+      ...got.filter((x) => x.flaky || !x.pass).map((x) => `${x.name} ${x.flaky ? "flaky" : "failed"}`),
+    ])];
     if (r.status !== 0 || !res || res.infra_error || got.length !== want.length || problems.length) {
       const out = (r.stderr || r.stdout || "").trim().split("\n");
       const why = !res ? (out.findLast((l) => /^\w*Error\b/.test(l)) || out.slice(-3).join(" | ") || `exit ${r.status}, no result`)

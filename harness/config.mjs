@@ -134,6 +134,16 @@ export function harnessVersion(c) {
   return crypto.createHash("sha256").update([...files, c.webAllowlistFile].map((f) => fs.readFileSync(f)).join("\0")).digest("hex").slice(0, 12);
 }
 
+// A Python venv's interpreter and installed packages (each site-packages
+// folder changes when a package is added or removed), by modification time.
+function venvPrint(venv, mtime) {
+  if (!venv) return "";
+  const lib = path.join(venv, "lib");
+  let sites = [];
+  try { sites = fs.readdirSync(lib).filter((d) => d.startsWith("python")).sort().map((d) => path.join(lib, d, "site-packages")); } catch {}
+  return [path.join(venv, "bin", "python"), ...sites].map((p) => `${p}=${mtime(p)}`).join(";") || "missing";
+}
+
 // What an oracle preflight pass of a task depends on: the harness, the suite
 // config, every file in the task's folder, the commit its base ref names now,
 // the machine's OS and Node, the batch's resource limits, and the prepared
@@ -156,7 +166,7 @@ export function preflightKey(c, taskId, env = process.env) {
   }
   const h = crypto.createHash("sha256");
   for (const part of [harnessVersion(c), fs.readFileSync(path.join(c.dir, "eval.config.json")), base, os.platform(), os.arch(), os.release(), process.version,
-    env.MAX_RSS_MB ?? "", env.CPU_CAP ?? "", c.venv ? mtime(path.join(c.venv, "bin", "python")) : "", c.pwBrowsers ? mtime(c.pwBrowsers) : "", nm]) h.update(part).update("\0");
+    env.MAX_RSS_MB ?? "", env.BROWSER_RSS_MB ?? "", env.CPU_CAP ?? "", venvPrint(c.venv, mtime), c.pwBrowsers ? mtime(c.pwBrowsers) : "", nm]) h.update(part).update("\0");
   for (const f of fs.readdirSync(dir, { recursive: true }).map(String).sort()) {
     const p = path.join(dir, f);
     if (fs.statSync(p).isFile()) h.update(f).update("\0").update(fs.readFileSync(p)).update("\0");

@@ -40,6 +40,7 @@ if (!bin && !selfTest) throw new Error(`OpenCode binary not found: set opencode.
 const taskDir = taskId === "_smoke" ? path.join(HARNESS, "harness", "smoke") : path.join(root, "tasks", taskId);
 const task = JSON.parse(fs.readFileSync(path.join(taskDir, "task.json"), "utf8"));
 for (const c of task.checks || []) if (!["visible", "hidden"].includes(c.when)) throw new Error(`task ${taskId}: check "${c.name}" has when "${c.when}"; it must be "visible" or "hidden"`);
+{ const names = (task.checks || []).map((c) => c.name); const dup = names.find((n, i) => names.indexOf(n) !== i); if (dup !== undefined) throw new Error(`task ${taskId}: two checks are named "${dup}"; names must be unique`); }
 // Evidence goes to runDir (in the suite); everything the model can touch
 // lives in sbx, outside the suite and the repositories.
 // The sandbox folder has a random, neutral name: nothing in the model's paths
