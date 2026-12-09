@@ -12,6 +12,9 @@ Nothing.
 
 ## Done
 
+- 2026-12-09: batches run an oracle preflight per task, after a missing
+  `tmp_prefixes` entry failed one visible test in every run of four
+  private-suite tasks. No issue: the operator asked for the fix without one.
 - 2026-12-08: #12, run a model at a chosen effort variant (`models.<id>.model`
   and `.variant`), in #13. Variants are checked against the frozen catalogue.
 - 2026-12-08: #9, the sandbox and proxy gaps from the fresh-eyes review,

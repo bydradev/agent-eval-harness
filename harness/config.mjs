@@ -1,6 +1,8 @@
 // The suite: a folder holding tasks/, runs/, cache/ and eval.config.json.
 // The harness holds no tasks, repository names, prices or user paths: all of
 // that comes from the suite, chosen with --suite <dir> or EVAL_SUITE.
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -124,4 +126,50 @@ export const tierOf = (c, task) => c.task_tiers[task] || "standard";
 export function loadSuite(argv, env) {
   const { dir, args } = suiteArgs(argv, env);
   return { suite: loadConfig(dir), args };
+}
+
+// The harness code and web allowlist a run uses, as a short fingerprint.
+export function harnessVersion(c) {
+  const files = ["run.mjs", "sandbox.mjs", "model-proxy.mjs", "batch.mjs", "config.mjs", "secrets.mjs", "hosts.mjs", "proc.mjs", "deps.mjs"].map((f) => path.join(HARNESS, "harness", f));
+  return crypto.createHash("sha256").update([...files, c.webAllowlistFile].map((f) => fs.readFileSync(f)).join("\0")).digest("hex").slice(0, 12);
+}
+
+// A Python venv's interpreter and installed packages (each site-packages
+// folder changes when a package is added or removed), by modification time.
+function venvPrint(venv, mtime) {
+  if (!venv) return "";
+  const lib = path.join(venv, "lib");
+  let sites = [];
+  try { sites = fs.readdirSync(lib).filter((d) => d.startsWith("python")).sort().map((d) => path.join(lib, d, "site-packages")); } catch {}
+  return [path.join(venv, "bin", "python"), ...sites].map((p) => `${p}=${mtime(p)}`).join(";") || "missing";
+}
+
+// What an oracle preflight pass of a task depends on: the harness, the suite
+// config, every file in the task's folder, the commit its base ref names now,
+// the machine's OS and Node, the batch's resource limits, and the prepared
+// toolchain (the Python venv, Playwright's browsers, the task's node_modules
+// cache), by modification time. A missing piece changes the key.
+export function preflightKey(c, taskId, env = process.env) {
+  const dir = path.join(c.dir, "tasks", taskId);
+  const task = JSON.parse(fs.readFileSync(path.join(dir, "task.json"), "utf8"));
+  const repo = path.join(c.reposDir, task.repo);
+  let base = "unresolved";
+  try { base = execFileSync("git", ["-C", repo, "rev-parse", "--verify", `${task.base_commit}^{commit}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch {}
+  const mtime = (p) => { try { return String(fs.statSync(p).mtimeMs); } catch { return "missing"; } };
+  let nm = "none";
+  if (task.setup?.node_modules) {
+    try {
+      // As run.mjs names the cache: the lock file's git object id at the base.
+      const lockSha = execFileSync("git", ["-C", repo, "rev-parse", `${base}:package-lock.json`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      nm = mtime(path.join(c.dir, "cache", "node_modules", `${task.repo}-${lockSha.slice(0, 12)}`, ".ok"));
+    } catch { nm = "unresolved"; }
+  }
+  const h = crypto.createHash("sha256");
+  for (const part of [harnessVersion(c), fs.readFileSync(path.join(c.dir, "eval.config.json")), base, os.platform(), os.arch(), os.release(), process.version,
+    env.MAX_RSS_MB ?? "", env.BROWSER_RSS_MB ?? "", env.CPU_CAP ?? "", venvPrint(c.venv, mtime), c.pwBrowsers ? mtime(c.pwBrowsers) : "", nm]) h.update(part).update("\0");
+  for (const f of fs.readdirSync(dir, { recursive: true }).map(String).sort()) {
+    const p = path.join(dir, f);
+    if (fs.statSync(p).isFile()) h.update(f).update("\0").update(fs.readFileSync(p)).update("\0");
+  }
+  return h.digest("hex").slice(0, 16);
 }
