@@ -126,6 +126,9 @@ The proxy holds the key. The run never sees it: not in its environment, config, 
 2. **The environment variable** named in `secret.env`. `batch.mjs` passes only these variables to the runs it starts.
 3. **The suite's `.env`** (`<VAR>=<key>`). It is refused unless only you can read it (`chmod 600`; not checked on Windows).
 
-## Licence
+## Contributing and licence
 
-Not chosen yet: the repository has no licence file, so no rights are granted until one is added.
+Issues and pull requests are welcome; see [`CONTRIBUTING.md`](CONTRIBUTING.md)
+and [`SECURITY.md`](SECURITY.md) for private vulnerability reporting, which
+is the place for a way out of the sandbox. Licensed under
+[Apache-2.0](LICENSE).

@@ -12,6 +12,11 @@ Nothing.
 
 ## Done
 
+- 2026-12-10: Apache-2.0 licence (as the operator's other public
+  repositories), `SECURITY.md` and `CONTRIBUTING.md`, ahead of making the
+  repository public. History, PRs, issues and comments checked for private
+  names, personal addresses and keys: none found.
+
 - 2026-12-09: batches run an oracle preflight per task, after a missing
   `tmp_prefixes` entry failed one visible test in every run of four
   private-suite tasks. No issue: the operator asked for the fix without one.
@@ -32,7 +37,8 @@ Nothing.
 
 ## Not set up yet
 
-- 2026-12-07: no licence file. One is to be chosen before the repository is
-  made public.
+- 2026-12-10: the repository is still private. Before making it public,
+  turn on private vulnerability reporting (Settings, Security), which
+  `SECURITY.md` names as the only security channel.
 - 2026-12-08: no CI test workflow. `npm test` runs on a developer's Mac only:
   the self-test needs macOS `sandbox-exec` (`tests/selftest.test.mjs`).

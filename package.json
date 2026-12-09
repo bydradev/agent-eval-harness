@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "description": "Sandboxed, suite-driven evaluation harness for AI coding models in OpenCode",
+  "license": "Apache-2.0",
   "engines": { "node": ">=24" },
   "scripts": {
     "test": "node --test tests/*.test.mjs"
