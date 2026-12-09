@@ -39,6 +39,7 @@ if (!bin && !selfTest) throw new Error(`OpenCode binary not found: set opencode.
 // through the sandbox and proxy before a whole batch is spent on it.
 const taskDir = taskId === "_smoke" ? path.join(HARNESS, "harness", "smoke") : path.join(root, "tasks", taskId);
 const task = JSON.parse(fs.readFileSync(path.join(taskDir, "task.json"), "utf8"));
+for (const c of task.checks || []) if (!["visible", "hidden"].includes(c.when)) throw new Error(`task ${taskId}: check "${c.name}" has when "${c.when}"; it must be "visible" or "hidden"`);
 // Evidence goes to runDir (in the suite); everything the model can touch
 // lives in sbx, outside the suite and the repositories.
 // The sandbox folder has a random, neutral name: nothing in the model's paths
@@ -47,13 +48,21 @@ const task = JSON.parse(fs.readFileSync(path.join(taskDir, "task.json"), "utf8")
 // sandbox and run the checks again (no model call), into runs/<model>/_recheck/.
 // For checks spoiled by the harness or a flake, not for second chances.
 const recheck = process.env.RECHECK ? path.resolve(process.env.RECHECK) : null;
-// EVAL_RUN_DIR: batch's oracle preflight writes its evidence elsewhere (oracle only).
-const runDir = process.env.EVAL_RUN_DIR && model === "oracle" ? path.resolve(process.env.EVAL_RUN_DIR)
-  : recheck ? path.join(root, "runs", model, "_recheck", `${taskId}-t${trial}`) : path.join(root, "runs", model, taskId, `t${trial}`);
+// EVAL_RUN_DIR: batch's oracle preflight writes its evidence to a new folder
+// directly under runs/_preflight, which this run creates (and never deletes).
+const preflightDir = process.env.EVAL_RUN_DIR ? path.resolve(process.env.EVAL_RUN_DIR) : null;
+if (preflightDir) {
+  if (model !== "oracle" || recheck) throw new Error("EVAL_RUN_DIR is for the oracle preflight only");
+  if (path.dirname(preflightDir) !== path.join(root, "runs", "_preflight") || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(path.basename(preflightDir))) throw new Error(`EVAL_RUN_DIR must be a new folder directly under ${path.join(root, "runs", "_preflight")}`);
+}
+const runDir = preflightDir ?? (recheck ? path.join(root, "runs", model, "_recheck", `${taskId}-t${trial}`) : path.join(root, "runs", model, taskId, `t${trial}`));
 const sbxNote = path.join(runDir, "sandbox-path.txt");
-if (fs.existsSync(sbxNote)) for (const d of fs.readFileSync(sbxNote, "utf8").split("\n").filter(Boolean)) fs.rmSync(d, { recursive: true, force: true }); // left by a crashed run
-fs.rmSync(runDir, { recursive: true, force: true });
-fs.mkdirSync(runDir, { recursive: true });
+if (preflightDir) { fs.mkdirSync(path.dirname(runDir), { recursive: true }); fs.mkdirSync(runDir); } // fails if it exists
+else {
+  if (fs.existsSync(sbxNote)) for (const d of fs.readFileSync(sbxNote, "utf8").split("\n").filter(Boolean)) fs.rmSync(d, { recursive: true, force: true }); // left by a crashed run
+  fs.rmSync(runDir, { recursive: true, force: true });
+  fs.mkdirSync(runDir, { recursive: true });
+}
 const sbx = path.join(TMP, crypto.randomBytes(5).toString("hex"));
 // Every process of this run carries SESSION_TAG=<mark> in its environment, so
 // one that detached and left the sandbox folder can still be found and killed.

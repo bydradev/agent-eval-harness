@@ -24,13 +24,11 @@ function makeSuite(extraCheck) {
   fs.writeFileSync(path.join(d, "ok.mjs"), "");
   return d;
 }
-// A noop batch whose browser check is a stand-in that passes; STOP keeps it
-// from starting runs once the startup steps are done.
+// A noop batch whose browser check is a stand-in that passes, stopped once
+// the preflight is done.
 const batch = (d, env = {}) => {
-  fs.mkdirSync(path.join(d, "runs"), { recursive: true });
-  fs.writeFileSync(path.join(d, "runs", "STOP"), "");
   return spawnSync(process.execPath, [path.join(HARNESS, "harness", "batch.mjs"), "--suite", d, "noop", "1"], {
-    encoding: "utf8", timeout: 300000, env: { PATH: process.env.PATH, HOME: process.env.HOME, EVAL_BROWSER_CHECK: path.join(d, "ok.mjs"), ...env },
+    encoding: "utf8", timeout: 300000, env: { PATH: process.env.PATH, HOME: process.env.HOME, EVAL_BROWSER_CHECK: path.join(d, "ok.mjs"), EVAL_STOP_AFTER_PREFLIGHT: "1", ...env },
   });
 };
 const log = (d) => fs.readFileSync(path.join(d, "runs", "batch-noop.log"), "utf8");
@@ -41,12 +39,12 @@ test("a check that fails with the reference fix stops the batch before any run, 
     const b = batch(d);
     assert.equal(b.status, 1, b.stderr);
     assert.match(b.stderr, /oracle preflight failed for E1/);
-    assert.match(log(d), /oracle preflight FAILED for E1: checks failing with the reference fix: env-broken; evidence in /);
+    assert.match(log(d), /oracle preflight FAILED for E1: with the reference fix: env-broken failed; evidence in /);
     assert.equal(fs.existsSync(path.join(d, "runs", "noop", "E1")), false, "no run started");
     const kept = fs.readdirSync(path.join(d, "runs", "_preflight")).filter((n) => n.startsWith("E1-"));
     assert.equal(kept.length, 1);
     assert.ok(fs.existsSync(path.join(d, "runs", "_preflight", kept[0], "result.json")));
-    assert.equal(fs.existsSync(path.join(d, "runs", "_preflight", "passed.json")), false);
+    assert.deepEqual(fs.readdirSync(path.join(d, "runs", "_preflight")).filter((n) => n.startsWith("pass-")), []);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -55,7 +53,8 @@ test("a pass is remembered until the task changes; ORACLE_PREFLIGHT=0 skips it",
   try {
     assert.equal(batch(d).status, 0);
     assert.equal((log(d).match(/oracle preflight ok for E1/g) || []).length, 1);
-    assert.deepEqual(fs.readdirSync(path.join(d, "runs", "_preflight")), ["passed.json"]);
+    const left = fs.readdirSync(path.join(d, "runs", "_preflight"));
+    assert.equal(left.length, 1); assert.match(left[0], /^pass-E1-[0-9a-f]{16}$/);
     // Unchanged: not run again.
     assert.equal(batch(d).status, 0);
     assert.equal((log(d).match(/oracle preflight ok for E1/g) || []).length, 1);
@@ -66,5 +65,38 @@ test("a pass is remembered until the task changes; ORACLE_PREFLIGHT=0 skips it",
     fs.appendFileSync(path.join(d, "tasks", "E1", "prompt.md"), "\n");
     assert.equal(batch(d, { ORACLE_PREFLIGHT: "0" }).status, 0);
     assert.equal((log(d).match(/oracle preflight ok for E1/g) || []).length, 2);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("a STOP file stops the batch before an uncached preflight starts", darwin, () => {
+  const d = makeSuite(null);
+  try {
+    fs.mkdirSync(path.join(d, "runs"), { recursive: true }); fs.writeFileSync(path.join(d, "runs", "STOP"), "");
+    assert.equal(batch(d).status, 0);
+    assert.match(log(d), /STOP file found before the oracle preflight, exiting/);
+    assert.equal(fs.readdirSync(path.join(d, "runs", "_preflight")).length, 0);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("a check with an unknown when stops the run, so the preflight can't pass without it", darwin, () => {
+  const d = makeSuite({ name: "typo", when: "visble", cmd: "true" });
+  try {
+    const b = batch(d);
+    assert.equal(b.status, 1);
+    assert.match(log(d), /oracle preflight FAILED for E1: .*"typo" has when "visble"/);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("EVAL_RUN_DIR must be a new folder directly under runs/_preflight, for the oracle only", darwin, () => {
+  const d = makeSuite(null);
+  try {
+    const keep = path.join(d, "keep"); fs.mkdirSync(keep); fs.writeFileSync(path.join(keep, "f"), "x");
+    const run = (model, dir) => spawnSync(process.execPath, [path.join(HARNESS, "harness", "run.mjs"), "--suite", d, "E1", model, "1"], { encoding: "utf8", timeout: 120000, env: { PATH: process.env.PATH, HOME: process.env.HOME, EVAL_RUN_DIR: dir } });
+    assert.match(run("oracle", keep).stderr, /must be a new folder directly under/);
+    assert.match(run("noop", path.join(d, "runs", "_preflight", "x")).stderr, /oracle preflight only/);
+    const existing = path.join(d, "runs", "_preflight", "old"); fs.mkdirSync(existing, { recursive: true }); fs.writeFileSync(path.join(existing, "f"), "x");
+    assert.notEqual(run("oracle", existing).status, 0);
+    assert.equal(fs.readFileSync(path.join(keep, "f"), "utf8"), "x");
+    assert.equal(fs.readFileSync(path.join(existing, "f"), "utf8"), "x");
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });

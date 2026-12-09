@@ -15,6 +15,7 @@
 //   ORACLE_PREFLIGHT=0  skip the oracle preflight (below)
 // Touch <suite>/runs/STOP to let running jobs finish and start no more.
 import { execFileSync, spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -112,29 +113,43 @@ const startupStep = (args, timeoutMs, env = {}) => new Promise((resolve) => {
 // reference fix in the sandbox, and every check must pass. A failure means
 // the sandbox, the toolchain or the task is broken (for example a temp name
 // its tests need), which would fail every model's runs alike. A pass is
-// remembered until the task's files, the suite config or the harness change.
+// remembered (one marker file per task and key) until anything in
+// preflightKey changes. A STOP file is honoured between tasks.
+const stopNow = (where) => { if (fs.existsSync(stopFile)) { log(`STOP file found ${where}, exiting`); process.exit(0); } };
 if (process.env.ORACLE_PREFLIGHT !== "0") {
   const pre = path.join(runs, "_preflight"); fs.mkdirSync(pre, { recursive: true });
-  const okFile = path.join(pre, "passed.json");
-  const passed = fs.existsSync(okFile) ? JSON.parse(fs.readFileSync(okFile, "utf8")) : {};
   for (const c of [...new Set(queue.map((j) => j.c))]) {
     const key = preflightKey(C, c);
-    if (passed[c] === key) continue;
-    const dir = path.join(pre, `${c}-${process.pid}`);
+    const marker = path.join(pre, `pass-${c}-${key}`);
+    if (fs.existsSync(marker)) continue;
+    stopNow("before the oracle preflight");
+    const dir = path.join(pre, `${c}-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
     const r = await startupStep(runArgs(c, "oracle", "1"), 60 * 60 * 1000, { EVAL_RUN_DIR: dir });
     const f = path.join(dir, "result.json");
-    const res = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null;
-    const failed = res ? res.checks.filter((x) => !x.pass).map((x) => x.name) : [];
-    if (!res || res.infra_error || failed.length) {
-      log(`oracle preflight FAILED for ${c}: ${res ? (res.infra_error || `checks failing with the reference fix: ${failed.join(", ")}`) : (r.stderr || r.stdout || "").trim().split("\n").slice(-3).join(" | ")}; evidence in ${dir}. Not starting.`);
+    let res = null; try { res = JSON.parse(fs.readFileSync(f, "utf8")); } catch {}
+    const want = JSON.parse(fs.readFileSync(path.join(root, "tasks", c, "task.json"), "utf8")).checks.map((x) => x.name);
+    const got = res?.checks ?? [];
+    const problems = [
+      ...want.filter((n) => !got.some((x) => x.name === n && x.pass)).map((n) => `${n} failed`),
+      ...got.filter((x) => x.flaky).map((x) => `${x.name} flaky`),
+    ];
+    if (r.status !== 0 || !res || res.infra_error || got.length !== want.length || problems.length) {
+      const out = (r.stderr || r.stdout || "").trim().split("\n");
+      const why = !res ? (out.findLast((l) => /^\w*Error\b/.test(l)) || out.slice(-3).join(" | ") || `exit ${r.status}, no result`)
+        : res.infra_error || (problems.length ? `with the reference fix: ${problems.join(", ")}` : `exit ${r.status}, ${got.length} of ${want.length} checks reported`);
+      log(`oracle preflight FAILED for ${c}: ${why}; evidence in ${dir}. Not starting.`);
       console.error(`oracle preflight failed for ${c}; see ${logFile}`);
       process.exit(1);
     }
-    passed[c] = key; fs.writeFileSync(okFile, JSON.stringify(passed, null, 2) + "\n");
+    // Written whole, then renamed: a reader sees the marker complete or not at all.
+    const tmp = `${marker}.${process.pid}.tmp`; fs.writeFileSync(tmp, `${new Date().toISOString()}\n`); fs.renameSync(tmp, marker);
     fs.rmSync(dir, { recursive: true, force: true });
     log(`oracle preflight ok for ${c}`);
   }
 }
+// EVAL_STOP_AFTER_PREFLIGHT=1: tests stop here.
+if (process.env.EVAL_STOP_AFTER_PREFLIGHT === "1") { log("stopping after the preflight (EVAL_STOP_AFTER_PREFLIGHT)"); process.exit(0); }
+stopNow("before the smoke tests");
 // Smoke test per model first: one short prompt through the sandbox and proxy.
 for (const a of arms) {
   if (["oracle", "noop"].includes(a)) continue;

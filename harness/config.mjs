@@ -1,6 +1,7 @@
 // The suite: a folder holding tasks/, runs/, cache/ and eval.config.json.
 // The harness holds no tasks, repository names, prices or user paths: all of
 // that comes from the suite, chosen with --suite <dir> or EVAL_SUITE.
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -134,13 +135,31 @@ export function harnessVersion(c) {
 }
 
 // What an oracle preflight pass of a task depends on: the harness, the suite
-// config and every file in the task's folder.
-export function preflightKey(c, taskId) {
-  const h = crypto.createHash("sha256").update(harnessVersion(c)).update("\0").update(fs.readFileSync(path.join(c.dir, "eval.config.json")));
+// config, every file in the task's folder, the commit its base ref names now,
+// the machine's OS and Node, the batch's resource limits, and the prepared
+// toolchain (the Python venv, Playwright's browsers, the task's node_modules
+// cache), by modification time. A missing piece changes the key.
+export function preflightKey(c, taskId, env = process.env) {
   const dir = path.join(c.dir, "tasks", taskId);
+  const task = JSON.parse(fs.readFileSync(path.join(dir, "task.json"), "utf8"));
+  const repo = path.join(c.reposDir, task.repo);
+  let base = "unresolved";
+  try { base = execFileSync("git", ["-C", repo, "rev-parse", "--verify", `${task.base_commit}^{commit}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch {}
+  const mtime = (p) => { try { return String(fs.statSync(p).mtimeMs); } catch { return "missing"; } };
+  let nm = "none";
+  if (task.setup?.node_modules) {
+    try {
+      // As run.mjs names the cache: the lock file's git object id at the base.
+      const lockSha = execFileSync("git", ["-C", repo, "rev-parse", `${base}:package-lock.json`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      nm = mtime(path.join(c.dir, "cache", "node_modules", `${task.repo}-${lockSha.slice(0, 12)}`, ".ok"));
+    } catch { nm = "unresolved"; }
+  }
+  const h = crypto.createHash("sha256");
+  for (const part of [harnessVersion(c), fs.readFileSync(path.join(c.dir, "eval.config.json")), base, os.platform(), os.arch(), os.release(), process.version,
+    env.MAX_RSS_MB ?? "", env.CPU_CAP ?? "", c.venv ? mtime(path.join(c.venv, "bin", "python")) : "", c.pwBrowsers ? mtime(c.pwBrowsers) : "", nm]) h.update(part).update("\0");
   for (const f of fs.readdirSync(dir, { recursive: true }).map(String).sort()) {
     const p = path.join(dir, f);
-    if (fs.statSync(p).isFile()) h.update("\0").update(f).update("\0").update(fs.readFileSync(p));
+    if (fs.statSync(p).isFile()) h.update(f).update("\0").update(fs.readFileSync(p)).update("\0");
   }
   return h.digest("hex").slice(0, 16);
 }
