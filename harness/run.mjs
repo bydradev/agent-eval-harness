@@ -16,7 +16,7 @@ import { startModelProxy, isModelRow } from "./model-proxy.mjs";
 import { profile, allocatePorts, TMP } from "./sandbox.mjs";
 import { dependenciesChanged } from "./deps.mjs";
 import { exited } from "./proc.mjs";
-import { loadSuite, providerFor, resolveModel, runReadPaths, HARNESS } from "./config.mjs";
+import { loadSuite, providerFor, resolveModel, runReadPaths, harnessVersion as harnessVersionOf, HARNESS } from "./config.mjs";
 import { resolveSecret } from "./secrets.mjs";
 import { CODE_HOSTS, SEARCH_HOSTS, HARNESS_HOSTS, ignoredPaths } from "./hosts.mjs";
 import crypto from "node:crypto";
@@ -47,7 +47,9 @@ const task = JSON.parse(fs.readFileSync(path.join(taskDir, "task.json"), "utf8")
 // sandbox and run the checks again (no model call), into runs/<model>/_recheck/.
 // For checks spoiled by the harness or a flake, not for second chances.
 const recheck = process.env.RECHECK ? path.resolve(process.env.RECHECK) : null;
-const runDir = recheck ? path.join(root, "runs", model, "_recheck", `${taskId}-t${trial}`) : path.join(root, "runs", model, taskId, `t${trial}`);
+// EVAL_RUN_DIR: batch's oracle preflight writes its evidence elsewhere (oracle only).
+const runDir = process.env.EVAL_RUN_DIR && model === "oracle" ? path.resolve(process.env.EVAL_RUN_DIR)
+  : recheck ? path.join(root, "runs", model, "_recheck", `${taskId}-t${trial}`) : path.join(root, "runs", model, taskId, `t${trial}`);
 const sbxNote = path.join(runDir, "sandbox-path.txt");
 if (fs.existsSync(sbxNote)) for (const d of fs.readFileSync(sbxNote, "utf8").split("\n").filter(Boolean)) fs.rmSync(d, { recursive: true, force: true }); // left by a crashed run
 fs.rmSync(runDir, { recursive: true, force: true });
@@ -579,7 +581,7 @@ const tools = events.filter((e) => e.type === "tool_use").map((e) => e.part?.too
 const toolSeconds = Math.round(events.filter((e) => e.type === "tool_use").reduce((a, e) => { const t = e.part?.state?.time; return a + (t?.end && t?.start ? (t.end - t.start) / 1000 : 0); }, 0));
 let ocVersion = null; try { if (bin) ocVersion = sh(bin, ["--version"], { env: { PATH: trustedPath, HOME: home } }).trim(); } catch {}
 // The harness code and the web allowlist this run used.
-const harnessVersion = crypto.createHash("sha256").update([...["run.mjs", "sandbox.mjs", "model-proxy.mjs", "batch.mjs", "config.mjs", "secrets.mjs", "hosts.mjs"].map((f) => path.join(HARNESS, "harness", f)), C.webAllowlistFile].map((f) => fs.readFileSync(f)).join("\0")).digest("hex").slice(0, 12);
+const harnessVersion = harnessVersionOf(C);
 const result = {
   task: taskId, model, model_id: modelId, variant, trial: Number(trial), opencode: OCV, opencode_version: ocVersion, harness_version: harnessVersion, seconds, attempts,
   tool_seconds: toolSeconds, other_seconds: Math.max(0, seconds - toolSeconds), load_max_1m: Math.round(loadMax * 10) / 10, cpus: os.cpus().length, left_behind_killed: leftBehind,

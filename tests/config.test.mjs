@@ -172,6 +172,14 @@ test("temp: a task's tmp_prefixes allow new entries with those names only, never
     finally { fs.rmSync(hexish, { recursive: true, force: true }); }
     // The system temp folder too (mktemp's default when TMPDIR is unset).
     assert.equal(sh(`d=$(env -u TMPDIR mktemp -d -t ${pre}) && echo x > $d/f && cat $d/f && rm -r $d`), 0);
+    // mktemp's own default name works for any task; an existing one stays denied.
+    const oldTmp = path.join(TMP, `tmp.evaltest${process.pid}`); fs.writeFileSync(oldTmp, "earlier run");
+    const sb3 = path.join(own, "p3.sb"); fs.writeFileSync(sb3, profile({ runSbx: own, hostListen: [] }));
+    const sh3 = (cmd) => spawnSync("/usr/bin/sandbox-exec", ["-f", sb3, "/bin/sh", "-c", cmd]).status;
+    try {
+      assert.equal(sh3(`f=$(env -u TMPDIR mktemp) && echo x > $f && cat $f && rm $f`), 0);
+      assert.notEqual(sh3(`cat ${oldTmp}`), 0);
+    } finally { fs.rmSync(oldTmp, { force: true }); }
   } finally { for (const n of fs.readdirSync(TMP).filter((n) => n.startsWith(pre) || n === `other-${process.pid}`)) fs.rmSync(path.join(TMP, n), { recursive: true, force: true }); fs.rmSync(own, { recursive: true, force: true }); }
 });
 

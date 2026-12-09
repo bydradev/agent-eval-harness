@@ -12,12 +12,13 @@
 //                   by run.mjs every second on OpenCode's process tree and on each check
 //   BROWSER_JOBS=1  runs at once on the suite's heavy_repos (browser tests)
 //   CPU_CAP         cores Node reports inside a run (caps test worker pools)
+//   ORACLE_PREFLIGHT=0  skip the oracle preflight (below)
 // Touch <suite>/runs/STOP to let running jobs finish and start no more.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { loadSuite, providerFor, resolveModel, HARNESS } from "./config.mjs";
+import { loadSuite, providerFor, resolveModel, preflightKey, HARNESS } from "./config.mjs";
 import { exited, killTree, killInRoots } from "./proc.mjs";
 
 const { suite: C, args } = loadSuite();
@@ -90,9 +91,9 @@ const removeScratch = (p) => {
 };
 // Only while it runs: after it exits its pid may belong to something else.
 const killStartup = (p) => { if (p.exitCode === null && p.signalCode === null) killTree(p.pid); removeScratch(p); };
-const startupStep = (args, timeoutMs) => new Promise((resolve) => {
+const startupStep = (args, timeoutMs, env = {}) => new Promise((resolve) => {
   const list = path.join(TMP_LISTS, `scratch-${process.pid}-${scratchLists.size}.txt`);
-  const p = spawn(process.execPath, args, { cwd: root, env: { ...childEnv, EVAL_SCRATCH_LIST: list }, stdio: ["ignore", "pipe", "pipe"] });
+  const p = spawn(process.execPath, args, { cwd: root, env: { ...childEnv, ...env, EVAL_SCRATCH_LIST: list }, stdio: ["ignore", "pipe", "pipe"] });
   running.set(p, null); scratchLists.set(p, list);
   let stdout = "", stderr = "";
   p.stdout.on("data", (d) => (stdout += d)); p.stderr.on("data", (d) => (stderr += d));
@@ -106,6 +107,33 @@ const startupStep = (args, timeoutMs) => new Promise((resolve) => {
   const r = await startupStep([process.env.EVAL_BROWSER_CHECK || path.join(HARNESS, "harness", "browser-check.mjs"), "--suite", root], Number(process.env.EVAL_STARTUP_TIMEOUT_MS) || 15 * 60 * 1000);
   log(`browser check: ${r.status === 0 ? "ok" : "FAILED"} ${(r.stdout || "").trim().replace(/\n/g, "; ")}`);
   if (r.status !== 0) { console.error(`browser check failed; see ${logFile}`); process.exit(1); }
+}
+// Oracle preflight (no model call): each task with runs left gets its
+// reference fix in the sandbox, and every check must pass. A failure means
+// the sandbox, the toolchain or the task is broken (for example a temp name
+// its tests need), which would fail every model's runs alike. A pass is
+// remembered until the task's files, the suite config or the harness change.
+if (process.env.ORACLE_PREFLIGHT !== "0") {
+  const pre = path.join(runs, "_preflight"); fs.mkdirSync(pre, { recursive: true });
+  const okFile = path.join(pre, "passed.json");
+  const passed = fs.existsSync(okFile) ? JSON.parse(fs.readFileSync(okFile, "utf8")) : {};
+  for (const c of [...new Set(queue.map((j) => j.c))]) {
+    const key = preflightKey(C, c);
+    if (passed[c] === key) continue;
+    const dir = path.join(pre, `${c}-${process.pid}`);
+    const r = await startupStep(runArgs(c, "oracle", "1"), 60 * 60 * 1000, { EVAL_RUN_DIR: dir });
+    const f = path.join(dir, "result.json");
+    const res = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null;
+    const failed = res ? res.checks.filter((x) => !x.pass).map((x) => x.name) : [];
+    if (!res || res.infra_error || failed.length) {
+      log(`oracle preflight FAILED for ${c}: ${res ? (res.infra_error || `checks failing with the reference fix: ${failed.join(", ")}`) : (r.stderr || r.stdout || "").trim().split("\n").slice(-3).join(" | ")}; evidence in ${dir}. Not starting.`);
+      console.error(`oracle preflight failed for ${c}; see ${logFile}`);
+      process.exit(1);
+    }
+    passed[c] = key; fs.writeFileSync(okFile, JSON.stringify(passed, null, 2) + "\n");
+    fs.rmSync(dir, { recursive: true, force: true });
+    log(`oracle preflight ok for ${c}`);
+  }
 }
 // Smoke test per model first: one short prompt through the sandbox and proxy.
 for (const a of arms) {

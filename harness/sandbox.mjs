@@ -98,10 +98,13 @@ export function allocatePorts(size, { lo = 20000, hi = RANDOM_PORTS[0], pid = pr
 // random-port range); tmpPrefixes: temp name prefixes the task's own code
 // needs (task.json "tmp_prefixes"), in /tmp and the system temp folder
 // (mktemp's default there is "tmp."): new entries with them are allowed,
-// entries that already exist are denied by name.
+// entries that already exist are denied by name. "tmp." is always allowed:
+// any code that runs mktemp with TMPDIR cleared needs it.
 export const TMP_PREFIX = /^[A-Za-z0-9][A-Za-z0-9._-]{2,}$/;
+export const DEFAULT_TMP_PREFIXES = ["tmp."];
 export function profile({ runSbx, ports = [], hostListen = hostPorts(ports), readPaths = [], pwBrowsers = null, denyPaths = [], tmpPrefixes = [] }) {
   for (const p of tmpPrefixes) if (!TMP_PREFIX.test(p)) throw new Error(`tmp_prefixes: "${p}" must be 3+ letters, digits, ".", "_" or "-"`);
+  tmpPrefixes = [...new Set([...DEFAULT_TMP_PREFIXES, ...tmpPrefixes])];
   const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const tmpDirs = [TMP, ...(SYS_TMP ? [SYS_TMP] : [])];
   const tmpOld = tmpPrefixes.length ? tmpDirs.flatMap((d) => { try { return fs.readdirSync(d).filter((n) => tmpPrefixes.some((p) => n.startsWith(p))).map((n) => path.join(d, n)); } catch { return []; } }) : [];

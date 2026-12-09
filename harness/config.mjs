@@ -1,6 +1,7 @@
 // The suite: a folder holding tasks/, runs/, cache/ and eval.config.json.
 // The harness holds no tasks, repository names, prices or user paths: all of
 // that comes from the suite, chosen with --suite <dir> or EVAL_SUITE.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -124,4 +125,22 @@ export const tierOf = (c, task) => c.task_tiers[task] || "standard";
 export function loadSuite(argv, env) {
   const { dir, args } = suiteArgs(argv, env);
   return { suite: loadConfig(dir), args };
+}
+
+// The harness code and web allowlist a run uses, as a short fingerprint.
+export function harnessVersion(c) {
+  const files = ["run.mjs", "sandbox.mjs", "model-proxy.mjs", "batch.mjs", "config.mjs", "secrets.mjs", "hosts.mjs", "proc.mjs", "deps.mjs"].map((f) => path.join(HARNESS, "harness", f));
+  return crypto.createHash("sha256").update([...files, c.webAllowlistFile].map((f) => fs.readFileSync(f)).join("\0")).digest("hex").slice(0, 12);
+}
+
+// What an oracle preflight pass of a task depends on: the harness, the suite
+// config and every file in the task's folder.
+export function preflightKey(c, taskId) {
+  const h = crypto.createHash("sha256").update(harnessVersion(c)).update("\0").update(fs.readFileSync(path.join(c.dir, "eval.config.json")));
+  const dir = path.join(c.dir, "tasks", taskId);
+  for (const f of fs.readdirSync(dir, { recursive: true }).map(String).sort()) {
+    const p = path.join(dir, f);
+    if (fs.statSync(p).isFile()) h.update("\0").update(f).update("\0").update(fs.readFileSync(p));
+  }
+  return h.digest("hex").slice(0, 16);
 }
