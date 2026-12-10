@@ -42,6 +42,7 @@ test("finds each kind", () => {
     "/var/folders/xy/T/tmp.1234": "a local or project-storage path",
     "on /Volumes/Work/GitHub": "a local or project-storage path",
     "Plan: `~/GitHub/.omo/plans/x.md`": "a local or project-storage path",
+    "Plan: `~//GitHub/.omo/plans/x.md`": "a local or project-storage path",
     "Signed-off-by: Sam <sam@mailbox.test>": EMAIL,
     // A sign-off that is not the exact public footer, whatever its address.
     "Signed-off-by: Dra <207542236+bydradev@users.noreply.github.com>": SIGNOFF,
@@ -97,6 +98,16 @@ test("finds each kind", () => {
     "contacts/noreply@anthropic.com_sam@mailbox.test.txt": EMAIL,
     "https://user@corp.test-sam@mailbox.test/path": EMAIL,
     "report it to github@bydra.dev-ops.mailbox.test": EMAIL,
+
+    // Unicode local parts, link and path characters, as the Python copy:
+    // Python's \w for str is Unicode letters, numbers and underscore.
+    "李@mailbox.test": EMAIL,
+    "énoreply@mailbox.test": EMAIL,
+    "٣@mailbox.test": EMAIL,
+    "https://claude.ai/猫": "a claude.ai link",
+    "https://claude.ai/code猫": "a claude.ai link",
+    "the report in /Users/猫/report.md": "a local or project-storage path",
+    "the report in /Users/you猫/report.md": "a local or project-storage path",
   };
   for (const [text, kind] of Object.entries(cases)) assert.ok(kinds(text).includes(kind), text);
 });
@@ -159,7 +170,13 @@ test("lets public text through", () => {
     '"Contact:\\012noreply@host.test"',
     "\"https://user:pa\\'\\u0073s@host.test\"",
     '"C:\\\\new@v2.config"',
+    // A Unicode local part right after an escape stays out: both checkers
+    // keep the escaped-address path ASCII.
     '"\\n李@host.test", "\\nénoreply@host.test"',
+
+    // A combining mark is not in Python's \w, and an example domain stays public.
+    "e\u0301@mailbox.test",
+    "李@example.com",
     // The rule's own text names the prefixes and markers it rules out.
     "No paths (`/mnt/`, `/home/`, `/root/`, `/Users/`, `/workspace/`, `/Volumes/`, `~/`)",
     "carries no `Claude-Session:` trailer and no `claude-projects-attribution` marker",
@@ -177,10 +194,11 @@ test("allows the standard folders under ~/ the harness names, and no others", ()
     '"bin": "~/.opencode/bin/opencode"',
     'playwright_browsers: "~/Library/Caches/ms-playwright"',
     "venv python -> ~/.local/bin/python3",
+    "~/Library/Caches/ünïcode/x",
   ]) {
     assert.deepEqual(kinds(ok), [], ok);
   }
-  for (const bad of ["~/Libraryx/a/b", "~/GitHub/private-repo/x", "~/.opencodex/a/b", "~/Documents/notes/x", "~/Library/../Documents/notes", "~/.local/bin/../../GitHub/x", "~//Library/../Documents/notes", "~//Documents/notes/x"]) {
+  for (const bad of ["~/Libraryx/a/b", "~/GitHub/private-repo/x", "~/.opencodex/a/b", "~/Documents/notes/x", "~/Library/../Documents/notes", "~/.local/bin/../../GitHub/x", "~//Library/../Documents/notes", "~//Documents/notes/x", "~/Bibliothèque/a/b", "~/Library/../Dökuments/x", "~/.local/ü/../../x/y"]) {
     assert.deepEqual(kinds(bad), ["a local or project-storage path"], bad);
   }
 });
@@ -231,6 +249,21 @@ test("allows the attribution block only at the top of a body", () => {
   assert.ok(kinds(ATTRIBUTION).includes("a project attribution marker"));
   assert.ok(kinds(`Intro\n${ATTRIBUTION}`, true).includes("a claude.ai link"));
   assert.deepEqual(kinds(`${ATTRIBUTION}\nsam@mailbox.test\n`, true), [EMAIL]);
+});
+
+test("allows attribution padding only where both checkers strip it", () => {
+  const body = `${ATTRIBUTION}\n## What changes\n`;
+  for (const pad of ["\u00a0", "\u1680"])
+    assert.deepEqual(kinds(pad + body, true), [], JSON.stringify(pad));
+  // U+FEFF is whitespace to JavaScript alone, U+0085 and U+001C to Python alone.
+  for (const pad of ["\ufeff", "\u0085", "\u001c"])
+    assert.ok(
+      kinds(pad + body, true).includes("a project attribution marker"),
+      JSON.stringify(pad),
+    );
+  const [first, second] = ATTRIBUTION.split("\n");
+  assert.deepEqual(kinds(`${first}\n\u00a0${second}\n`, true), []);
+  assert.ok(kinds(`${first}\n\ufeff${second}\n`, true).includes("a claude.ai link"));
 });
 
 test("accepts repository references with or without the former name list", () => {
@@ -290,6 +323,20 @@ test("refuses no argument, an unknown one or --files without a range", () => {
   // A range needs both ends.
   assert.equal(run(["--files=..main"])[0], 2);
   assert.equal(run(["--files=main.."])[0], 2);
+});
+
+test("refuses malformed UTF-8 for the text entry points", (t) => {
+  const bad = path.join(tempDir(t), "bad.txt");
+  fs.writeFileSync(bad, Buffer.from([0xff, 0x0a]));
+  for (const option of ["--text", "--pr-body"]) {
+    const [code, out] = run([`${option}=${bad}`]);
+    assert.equal(code, 2, out);
+    assert.equal(out, `error: ${option} requires a readable UTF-8 file`);
+    assert.doesNotMatch(out, /bad\.txt|\uFFFD/);
+  }
+  const [code, out] = run([`--text=${path.join(tempDir(t), "missing.txt")}`]);
+  assert.equal(code, 2, out);
+  assert.equal(out, "error: --text requires a readable UTF-8 file");
 });
 
 // An empty scratch repository, a git that runs in it, a commit helper that
@@ -680,9 +727,12 @@ test("both steps check the lines the commits add to files", () => {
 // The URL user-information guard decides in one pass which positions of a
 // line follow user information (#97): the same positions as the pattern
 // it replaces, tested on the text before each, and in linear time.
-const URL_USERINFO = /[A-Za-z][A-Za-z0-9+.-]*:\/\/(?:[^\s/?#@:]*:)?$/;
+const URL_USERINFO = /[A-Za-z][A-Za-z0-9+.-]*:\/\/(?:[^\s\u0085\u001c-\u001f/?#@:]*:)?$/;
 test("userinfoEnds finds the positions the user-information pattern matches before", () => {
-  const alphabet = ["a", "Z", "1", "+", ".", "-", ":", "/", "@", "?", "#", " ", "\t", "_", "é"];
+  const alphabet = [
+    "a", "Z", "1", "+", ".", "-", ":", "/", "@", "?", "#", " ", "\t", "_", "é",
+    "\u0085", "\u001c", "\ufeff", "\u00a0",
+  ];
   let seed = 97;
   // BigInt keeps the product exact (a Number rounds it), so the corpus is
   // the bootstrapper's test's.
@@ -724,8 +774,23 @@ test("a long line of URL user information is checked in linear time", () => {
   assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
 });
 
+test("URL user information ends on the whitespace either checker knows", () => {
+  for (const separator of [" ", "\t", "\u00a0", "\u2007", "\u0085", "\ufeff", "\u001c"])
+    assert.deepEqual(
+      kinds(`https://user${separator}:sam@mailbox.test`),
+      [EMAIL],
+      JSON.stringify(separator),
+    );
+  for (const kept of ["_", "é", "\u0000"])
+    assert.deepEqual(kinds(`https://user${kept}:sam@mailbox.test`), [], JSON.stringify(kept));
+});
+
 test("an escape's address is found after a raw string, a \\x escape and an escaped ?", () => {
   for (const text of [
+    // A control escape ends a URL's user information, as a literal one does.
+    '"https://user\\u0001sam@mailbox.test"',
+    // A separator either checker knows ends user information before an escape.
+    '"https://user\u0085\\u003csam@mailbox.test"',
     // A raw string ends at its own quote, so the next string's escapes count.
     'r"ab" + "\\nsam@mailbox.test"',
     // \x3c decodes to <, which no local part holds.

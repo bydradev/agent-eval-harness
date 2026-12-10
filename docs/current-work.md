@@ -12,6 +12,9 @@ Nothing.
 
 ## Done
 
+- 2026-12-11: the public-content check carries gh-agent-kit's Unicode
+  handling (kit commit 974379f), keeping this copy's `~/` folder allowance
+  ([#25](https://github.com/bydradev/agent-eval-harness/issues/25)).
 - 2026-12-10: combined arms (`"a|b"`) in `packets.mjs` and `verdict.mjs`:
   per task and trial, `a`'s run where there is one and `b`'s otherwise, so a
   partial re-run gets a verdict from the scripts
