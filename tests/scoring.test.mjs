@@ -125,6 +125,47 @@ test("packets redact a model's name without its provider prefix, but not the bar
   assert.ok(packet.includes("The greek letter zeta stays. The model stays too."), "a bare family word alone is kept");
 });
 
+test("packets redact a two-character bare id only as a whole word", () => {
+  const d = suite();
+  for (const n of [1, 2, 3, 4]) {
+    const r = path.join(d, "runs", "vendor/model", "T1", `t${n}`);
+    const res = JSON.parse(fs.readFileSync(path.join(r, "result.json"), "utf8"));
+    fs.writeFileSync(path.join(r, "result.json"), JSON.stringify({ ...res, model_id: "acme/o1" }));
+    fs.writeFileSync(path.join(r, "model.diff"), "+const foo1 = 1; // by O1\n");
+    fs.writeFileSync(path.join(r, "final-message.md"), "I used o1. Renamed foo1 and o1x.");
+  }
+  fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
+  node("packets.mjs", ["--suite", d, "r1", "vendor/model"]);
+  const packet = fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8");
+  assert.ok(packet.includes("I used [model]. Renamed foo1 and o1x."));
+  assert.ok(packet.includes("+const foo1 = 1; // by [model]"));
+});
+
+test("a diff keeps a two-character id the repository already has as a word, not one it only has inside another word", () => {
+  for (const [repoText, kept] of [["const foo1 = 2;\n", false], ["// works with o1 too\n", true]]) {
+    const d = suite();
+    const repo = path.join(d, "repos", "r");
+    fs.mkdirSync(repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, "a.js"), repoText);
+    const git = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" });
+    git("init", "-q"); git("add", "."); git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD").trim();
+    const tj = path.join(d, "tasks", "T1", "task.json");
+    fs.writeFileSync(tj, JSON.stringify({ ...JSON.parse(fs.readFileSync(tj, "utf8")), base_commit: base }));
+    for (const n of [1, 2, 3, 4]) {
+      const r = path.join(d, "runs", "vendor/model", "T1", `t${n}`);
+      const res = JSON.parse(fs.readFileSync(path.join(r, "result.json"), "utf8"));
+      fs.writeFileSync(path.join(r, "result.json"), JSON.stringify({ ...res, model_id: "acme/o1" }));
+      fs.writeFileSync(path.join(r, "model.diff"), "+// tested on O1\n");
+      fs.writeFileSync(path.join(r, "final-message.md"), "done");
+    }
+    fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
+    node("packets.mjs", ["--suite", d, "r1", "vendor/model"]);
+    const packet = fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8");
+    assert.equal(packet.includes("+// tested on O1"), kept, repoText);
+  }
+});
+
 // "vendor/model-long" re-ran only T1/t4 (say, with a longer time limit), and passed.
 function combined() {
   const d = suite();

@@ -53,15 +53,19 @@ const families = [...new Set(blindNames.map((m) => m.split("-")[0]))].filter((w)
 // Names without their provider prefix ("vendor/zeta-60m" is also written
 // "zeta-60m"): the bare id, and its family followed by at least one
 // version or size word ("zeta 2", "zeta-61m"). A bare word with no hyphen or
-// digit may be an ordinary word, so it counts only with such a suffix.
-const bare = [...new Set(blindNames.filter((m) => m.includes("/")).map((m) => m.split("/").at(-1)))].filter((w) => w.length >= 3 && /[-\d]/.test(w));
+// digit may be an ordinary word, so it counts only with such a suffix. A
+// two-character id ("o1") counts only as a whole word, not inside "foo1".
+const bareIds = [...new Set(blindNames.filter((m) => m.includes("/")).map((m) => m.split("/").at(-1)))].filter((w) => /[-\d]/.test(w));
+const bare = bareIds.filter((w) => w.length >= 3);
+const shortBare = bareIds.filter((w) => w.length === 2);
 const bareFamilies = [...new Set(blindNames.filter((m) => m.includes("/")).map((m) => m.split("/").at(-1).split("-")[0]))].filter((w) => w.length >= 3 && !families.includes(w));
 const SUFFIX = "[\\s_-]*(?:[a-z]?\\d+(?:\\.\\d+)*[a-z]?|flash|pro|mini|max|turbo|lite|chat|reasoner|coder|instruct|preview|thinking)";
-const MODEL_RE = new RegExp([
+const NAME_PARTS = [
   ...[...new Set([...blindNames, ...bare, ...catalogueNames])].sort((a, b) => b.length - a.length).map((w) => esc(w).replace(/[- ]/g, "[\\s_-]*")),
   ...families.map((f) => `${esc(f)}(?:${SUFFIX})*`),
   ...bareFamilies.map((f) => `${esc(f)}(?:${SUFFIX})+`),
-].join("|"), "gi");
+];
+const MODEL_RE = new RegExp([...NAME_PARTS, ...shortBare.map((w) => `(?<![a-z0-9_])${esc(w)}(?![a-z0-9_])`)].join("|"), "gi");
 const paths = (s) => s.replace(/\/private\/tmp\/[0-9a-f]{10}\//g, "<workdir>/").replace(/\/(private\/)?tmp\/[0-9a-f]{10}\b/g, "<workdir>")
   .replace(/[\w./~-]*\/runs(-v1)?\/[\w.+-]+\/[\w-]+\/t\d/g, "<run>").replace(/\/Users\/[\w.-]+/g, "~");
 // Messages and check output: every match. Diffs: only lines the model added,
@@ -69,7 +73,10 @@ const paths = (s) => s.replace(/\/private\/tmp\/[0-9a-f]{10}\//g, "<workdir>/").
 // workflows may name a model).
 const blind = (s) => paths(s).replace(MODEL_RE, "[model]");
 const blindDiff = (d, repoNames) => d.split("\n").map((l) => (l.startsWith("+") && !l.startsWith("+++") ? paths(l).replace(MODEL_RE, (m) => (repoNames.has(m.toLowerCase()) ? m : "[model]")) : paths(l))).join("\n");
-const repoNamesFor = (repo, base) => { try { return new Set(execFileSync("git", ["-C", path.join(C.reposDir, repo), "grep", "-ohiE", MODEL_RE.source.replace(/\(\?:/g, "("), base], { encoding: "utf8", maxBuffer: 1 << 26 }).split("\n").filter(Boolean).map((x) => x.toLowerCase())); } catch { return new Set(); } };
+// git grep -E has no (?:...) or lookarounds: two-character ids are found with
+// -w (whole words) instead. No match makes git grep exit 1: no names.
+const grepNames = (repo, base, flags, source) => { if (!source) return []; try { return execFileSync("git", ["-C", path.join(C.reposDir, repo), "grep", flags, source, base], { encoding: "utf8", maxBuffer: 1 << 26 }).split("\n").filter(Boolean).map((x) => x.toLowerCase()); } catch { return []; } };
+const repoNamesFor = (repo, base) => new Set([...grepNames(repo, base, "-ohiE", NAME_PARTS.join("|").replace(/\(\?:/g, "(")), ...grepNames(repo, base, "-ohiwE", shortBare.map(esc).join("|"))]);
 // Paths under the home folder are shown as ~/..., as in the grader prompt.
 const shown = (p) => p.replace(/^\/Users\/[\w.-]+|^\/home\/[\w.-]+/, "~");
 const key = {}, sources = {};
