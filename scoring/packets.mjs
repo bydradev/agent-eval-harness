@@ -63,7 +63,8 @@ const SUFFIX = "[\\s_-]*(?:[a-z]?\\d+(?:\\.\\d+)*[a-z]?|flash|pro|mini|max|turbo
 const NAME_PARTS = [
   ...[...new Set([...blindNames, ...bare, ...catalogueNames])].sort((a, b) => b.length - a.length).map((w) => esc(w).replace(/[- ]/g, "[\\s_-]*")),
   ...families.map((f) => `${esc(f)}(?:${SUFFIX})*`),
-  ...bareFamilies.map((f) => `${esc(f)}(?:${SUFFIX})+`),
+  // Whole words only: "The model provides" is not "model" + "pro".
+  ...bareFamilies.map((f) => `(?<![a-z0-9_])${esc(f)}(?:${SUFFIX}(?![a-z0-9]))+`),
 ];
 const MODEL_RE = new RegExp([...NAME_PARTS, ...shortBare.map((w) => `(?<![a-z0-9_])${esc(w)}(?![a-z0-9_])`)].join("|"), "gi");
 const paths = (s) => s.replace(/\/private\/tmp\/[0-9a-f]{10}\//g, "<workdir>/").replace(/\/(private\/)?tmp\/[0-9a-f]{10}\b/g, "<workdir>")
@@ -76,7 +77,7 @@ const blindDiff = (d, repoNames) => d.split("\n").map((l) => (l.startsWith("+") 
 // git grep -E has no (?:...) or lookarounds: two-character ids are found with
 // -w (whole words) instead. No match makes git grep exit 1: no names.
 const grepNames = (repo, base, flags, source) => { if (!source) return []; try { return execFileSync("git", ["-C", path.join(C.reposDir, repo), "grep", flags, source, base], { encoding: "utf8", maxBuffer: 1 << 26 }).split("\n").filter(Boolean).map((x) => x.toLowerCase()); } catch { return []; } };
-const repoNamesFor = (repo, base) => new Set([...grepNames(repo, base, "-ohiE", NAME_PARTS.join("|").replace(/\(\?:/g, "(")), ...grepNames(repo, base, "-ohiwE", shortBare.map(esc).join("|"))]);
+const repoNamesFor = (repo, base) => new Set([...grepNames(repo, base, "-ohiE", NAME_PARTS.join("|").replace(/\(\?<?[!=][^)]*\)/g, "").replace(/\(\?:/g, "(")), ...grepNames(repo, base, "-ohiwE", shortBare.map(esc).join("|"))]);
 // Paths under the home folder are shown as ~/..., as in the grader prompt.
 const shown = (p) => p.replace(/^\/Users\/[\w.-]+|^\/home\/[\w.-]+/, "~");
 const key = {}, sources = {};

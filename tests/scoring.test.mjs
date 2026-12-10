@@ -116,13 +116,13 @@ test("packets redact a model's name without its provider prefix, but not the bar
     const res = JSON.parse(fs.readFileSync(path.join(r, "result.json"), "utf8"));
     fs.writeFileSync(path.join(r, "result.json"), JSON.stringify({ ...res, model_id: "acme/zeta-60m" }));
     fs.writeFileSync(path.join(r, "model.diff"), "+// tuned for Zeta 61m\n");
-    fs.writeFileSync(path.join(r, "final-message.md"), "I am zeta-60m, like Zeta_2 before me. The greek letter zeta stays. The model stays too.");
+    fs.writeFileSync(path.join(r, "final-message.md"), "I am zeta-60m, like Zeta_2 before me. The greek letter zeta stays. The model stays too. The zeta provides.");
   }
   fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
   node("packets.mjs", ["--suite", d, "r1", "vendor/model"]);
   const packet = fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8");
   assert.ok(!/zeta-60m|zeta_2|zeta 61m/i.test(packet), "bare names and suffixed families are redacted");
-  assert.ok(packet.includes("The greek letter zeta stays. The model stays too."), "a bare family word alone is kept");
+  assert.ok(packet.includes("The greek letter zeta stays. The model stays too. The zeta provides."), "a bare family word alone, or followed by part of a word, is kept");
 });
 
 test("packets redact a two-character bare id only as a whole word", () => {
