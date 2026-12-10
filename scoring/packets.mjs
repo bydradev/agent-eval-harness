@@ -74,10 +74,11 @@ const paths = (s) => s.replace(/\/private\/tmp\/[0-9a-f]{10}\//g, "<workdir>/").
 // workflows may name a model).
 const blind = (s) => paths(s).replace(MODEL_RE, "[model]");
 const blindDiff = (d, repoNames) => d.split("\n").map((l) => (l.startsWith("+") && !l.startsWith("+++") ? paths(l).replace(MODEL_RE, (m) => (repoNames.has(m.toLowerCase()) ? m : "[model]")) : paths(l))).join("\n");
-// git grep -E has no (?:...) or lookarounds: two-character ids are found with
-// -w (whole words) instead. No match makes git grep exit 1: no names.
+// git grep -E is POSIX: no (?:...), lookarounds, \d or \s. Two-character ids
+// are found with -w (whole words) instead. No match makes git grep exit 1: no names.
+const toPosix = (src) => src.replace(/\(\?<?[!=][^)]*\)/g, "").replace(/\(\?:/g, "(").replace(/\\d/g, "[0-9]").replace(/\[\\s/g, "[[:space:]").replace(/\\s/g, "[[:space:]]");
 const grepNames = (repo, base, flags, source) => { if (!source) return []; try { return execFileSync("git", ["-C", path.join(C.reposDir, repo), "grep", flags, source, base], { encoding: "utf8", maxBuffer: 1 << 26 }).split("\n").filter(Boolean).map((x) => x.toLowerCase()); } catch { return []; } };
-const repoNamesFor = (repo, base) => new Set([...grepNames(repo, base, "-ohiE", NAME_PARTS.join("|").replace(/\(\?<?[!=][^)]*\)/g, "").replace(/\(\?:/g, "(")), ...grepNames(repo, base, "-ohiwE", shortBare.map(esc).join("|"))]);
+const repoNamesFor = (repo, base) => new Set([...grepNames(repo, base, "-ohiE", toPosix(NAME_PARTS.join("|"))), ...grepNames(repo, base, "-ohiwE", shortBare.map(esc).join("|"))]);
 // Paths under the home folder are shown as ~/..., as in the grader prompt.
 const shown = (p) => p.replace(/^\/Users\/[\w.-]+|^\/home\/[\w.-]+/, "~");
 const key = {}, sources = {};
