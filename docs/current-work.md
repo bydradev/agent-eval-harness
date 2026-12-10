@@ -12,6 +12,10 @@ Nothing.
 
 ## Done
 
+- 2026-12-11: packets redact a model's name written without its provider
+  prefix (`zeta-60m` for `vendor/zeta-60m`), its family (on its own when it
+  has a digit, otherwise with a version or size word after it), and variant
+  words after any redacted name.
 - 2026-12-11: the public-content check carries gh-agent-kit's Unicode
   handling (kit commit 974379f), keeping this copy's `~/` folder allowance
   ([#25](https://github.com/bydradev/agent-eval-harness/issues/25)).

@@ -50,9 +50,17 @@ const blindNames = [...new Set([...models, ...modelIds])];
 const catalogueNames = (() => { try { const j = JSON.parse(fs.readFileSync(path.join(root, "cache", "models-catalogue.json"), "utf8")); const out = []; const walk = (o) => { if (o && typeof o === "object") { if (typeof o.id === "string" && modelIds.includes(o.id) && typeof o.name === "string") out.push(o.name); for (const v of Object.values(o)) walk(v); } }; walk(j); return out; } catch { return []; } })();
 const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const families = [...new Set(blindNames.map((m) => m.split("-")[0]))].filter((w) => w.length >= 3);
+// Names without their provider prefix ("vendor/zeta-60m" is also written
+// "zeta-60m"): the bare id, and its family followed by at least one
+// version or size word ("zeta 2", "zeta-61m"). A bare word with no hyphen or
+// digit may be an ordinary word, so it counts only with such a suffix.
+const bare = [...new Set(blindNames.filter((m) => m.includes("/")).map((m) => m.split("/").at(-1)))].filter((w) => w.length >= 3 && /[-\d]/.test(w));
+const bareFamilies = [...new Set(blindNames.filter((m) => m.includes("/")).map((m) => m.split("/").at(-1).split("-")[0]))].filter((w) => w.length >= 3 && !families.includes(w));
+const SUFFIX = "[\\s_-]*(?:[a-z]?\\d+(?:\\.\\d+)*[a-z]?|flash|pro|mini|max|turbo|lite|chat|reasoner|coder|instruct|preview|thinking)";
 const MODEL_RE = new RegExp([
-  ...[...new Set([...blindNames, ...catalogueNames])].sort((a, b) => b.length - a.length).map((w) => esc(w).replace(/[- ]/g, "[\\s_-]*")),
-  ...families.map((f) => `${esc(f)}(?:[\\s_-]*(?:[a-z]?\\d+(?:\\.\\d+)*[a-z]?|flash|pro|mini|max|turbo|lite|chat|reasoner|coder|instruct|preview|thinking))*`),
+  ...[...new Set([...blindNames, ...bare, ...catalogueNames])].sort((a, b) => b.length - a.length).map((w) => esc(w).replace(/[- ]/g, "[\\s_-]*")),
+  ...families.map((f) => `${esc(f)}(?:${SUFFIX})*`),
+  ...bareFamilies.map((f) => `${esc(f)}(?:${SUFFIX})+`),
 ].join("|"), "gi");
 const paths = (s) => s.replace(/\/private\/tmp\/[0-9a-f]{10}\//g, "<workdir>/").replace(/\/(private\/)?tmp\/[0-9a-f]{10}\b/g, "<workdir>")
   .replace(/[\w./~-]*\/runs(-v1)?\/[\w.+-]+\/[\w-]+\/t\d/g, "<run>").replace(/\/Users\/[\w.-]+/g, "~");
