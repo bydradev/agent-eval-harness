@@ -195,10 +195,30 @@ test("allows the standard folders under ~/ the harness names, and no others", ()
     'playwright_browsers: "~/Library/Caches/ms-playwright"',
     "venv python -> ~/.local/bin/python3",
     "~/Library/Caches/ünïcode/x",
+    "~/Library/Application Support/Code/x.json",
+    "see `~/Library/Caches/ms-playwright` and ../other",
   ]) {
     assert.deepEqual(kinds(ok), [], ok);
   }
-  for (const bad of ["~/Libraryx/a/b", "~/GitHub/private-repo/x", "~/.opencodex/a/b", "~/Documents/notes/x", "~/Library/../Documents/notes", "~/.local/bin/../../GitHub/x", "~//Library/../Documents/notes", "~//Documents/notes/x", "~/Bibliothèque/a/b", "~/Library/../Dökuments/x", "~/.local/ü/../../x/y"]) {
+  for (const bad of [
+    "~/Libraryx/a/b",
+    "~/GitHub/private-repo/x",
+    "~/.opencodex/a/b",
+    "~/Documents/notes/x",
+    "~/Library/../Documents/notes",
+    "~/.local/bin/../../GitHub/x",
+    "~//Library/../Documents/notes",
+    "~//Documents/notes/x",
+    "~/Bibliothèque/a/b",
+    "~/Library/../Dökuments/x",
+    "~/.local/ü/../../x/y",
+    // A `..` after a folder name with a space or symbol still leads out.
+    "~/Library/Application Support/../../Documents/secret.md",
+    "~/Library/Caches/a+b/../../../Documents/x",
+    "~/Library/Caches/a@b/../../../GitHub/private/x",
+    "~/.local/share/(x)/../../../Documents/x",
+    "`~/Library/Caches/x/..`",
+  ]) {
     assert.deepEqual(kinds(bad), ["a local or project-storage path"], bad);
   }
 });
