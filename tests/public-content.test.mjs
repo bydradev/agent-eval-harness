@@ -180,7 +180,7 @@ test("allows the standard folders under ~/ the harness names, and no others", ()
   ]) {
     assert.deepEqual(kinds(ok), [], ok);
   }
-  for (const bad of ["~/Libraryx/a/b", "~/GitHub/private-repo/x", "~/.opencodex/a/b", "~/Documents/notes/x", "~/Library/../Documents/notes", "~/.local/bin/../../GitHub/x"]) {
+  for (const bad of ["~/Libraryx/a/b", "~/GitHub/private-repo/x", "~/.opencodex/a/b", "~/Documents/notes/x", "~/Library/../Documents/notes", "~/.local/bin/../../GitHub/x", "~//Library/../Documents/notes", "~//Documents/notes/x"]) {
     assert.deepEqual(kinds(bad), ["a local or project-storage path"], bad);
   }
 });

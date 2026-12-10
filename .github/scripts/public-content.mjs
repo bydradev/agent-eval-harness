@@ -28,9 +28,11 @@
 // error.
 //
 // agent-eval-harness copy of gh-agent-kit's script (kit commit 551ffdc).
-// One difference: a path under `~/` is allowed in the standard, non-personal
-// folders `~/Library/`, `~/.opencode/` and `~/.local/`, which the harness's
-// defaults and example config name, unless a `..` leads back out of it. Carry kit changes over by hand.
+// Two differences: a path under `~/` is allowed in the standard,
+// non-personal folders `~/Library/`, `~/.opencode/` and `~/.local/`, which the
+// harness's defaults and example config name, unless a `..` leads back out
+// of it; and `~/` also matches with repeated slashes (`~//Documents/...`),
+// which the kit's pattern lets through. Carry kit changes over by hand.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -56,7 +58,7 @@ const PATTERNS = [
     new RegExp(
       String.raw`(?<![\w.-])(?:/mnt/|/workspace/|/root/|/home/(?!(?:runner|linuxbrew|you)\b)` +
         String.raw`|/Users/(?!you\b)|/Volumes/|(?:/private)?/var/folders/)[\w.-]` +
-        String.raw`|(?<![\w.-])(?:/tmp/claude|~/(?!(?:Library|\.opencode|\.local)/(?![\w./-]*?(?<=/)\.\.(?![\w.-])))[\w.-]+/)` +
+        String.raw`|(?<![\w.-])(?:/tmp/claude|~/+(?!(?:Library|\.opencode|\.local)/(?![\w./-]*?(?<=/)\.\.(?![\w.-])))[\w.-]+/)` +
         String.raw`|\b[A-Za-z]:\\Users\\(?!you\b)[\w.-]`,
     ),
   ],
