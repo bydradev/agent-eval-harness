@@ -32,8 +32,9 @@
 // non-personal folders `~/Library/`, `~/.opencode/` and `~/.local/`, which the
 // harness's defaults and example config name, unless a `..` leads back out
 // of it anywhere later on the line (folder names such as "Application
-// Support" hold spaces, so the check runs past them). Carry kit changes over
-// by hand.
+// Support" hold spaces, so the check runs past them, for up to 512
+// characters so a long line stays linear to scan). Carry kit changes over by
+// hand.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -59,7 +60,7 @@ const PATTERNS = [
     new RegExp(
       String.raw`(?<![\w.-])(?:/mnt/|/workspace/|/root/|/home/(?!(?:runner|linuxbrew|you)(?![\p{L}\p{N}_]))` +
         String.raw`|/Users/(?!you(?![\p{L}\p{N}_]))|/Volumes/|(?:/private)?/var/folders/)[\p{L}\p{N}_.-]` +
-        String.raw`|(?<![\w.-])(?:/tmp/claude|~/+(?!(?:Library|\.opencode|\.local)/(?![^\n\x60'"<>]*?(?<=/)\.\.(?=[/\s\x60'"<>]|$)))[\p{L}\p{N}_.-]+/)` +
+        String.raw`|(?<![\w.-])(?:/tmp/claude|~/+(?!(?:Library|\.opencode|\.local)/(?![^\n\x60'"<>]{0,512}?(?<=/)\.\.(?=[/\s\x60'"<>]|$)))[\p{L}\p{N}_.-]+/)` +
         String.raw`|\b[A-Za-z]:\\Users\\(?!you(?![\p{L}\p{N}_]))[\p{L}\p{N}_.-]`,
       "u",
     ),

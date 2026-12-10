@@ -188,6 +188,12 @@ test("lets public text through", () => {
     assert.deepEqual(kinds(text), [], text);
 });
 
+test("a long line of allowed paths is scanned in linear time", () => {
+  const start = process.hrtime.bigint();
+  assert.deepEqual(kinds("~/Library/x ".repeat(50000)), []);
+  assert.ok(Number(process.hrtime.bigint() - start) / 1e6 < 3000, "under 3 s");
+});
+
 // This repository's one difference from the kit's script.
 test("allows the standard folders under ~/ the harness names, and no others", () => {
   for (const ok of [
