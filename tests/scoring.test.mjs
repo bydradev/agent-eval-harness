@@ -118,7 +118,7 @@ function combined() {
   const r = path.join(d, "runs", "vendor/model-long", "T1", "t4");
   fs.mkdirSync(r, { recursive: true });
   fs.writeFileSync(path.join(r, "result.json"), JSON.stringify(result(4, true)));
-  for (const m of ["vendor/model", "vendor/model-long"]) for (const n of m === "vendor/model" ? [1, 2, 3, 4] : [4]) { const t = path.join(d, "runs", m, "T1", `t${n}`); fs.writeFileSync(path.join(t, "model.diff"), ""); fs.writeFileSync(path.join(t, "final-message.md"), `done ${m} ${n}`); }
+  for (const m of ["vendor/model", "vendor/model-long"]) for (const n of m === "vendor/model" ? [1, 2, 3, 4] : [4]) { const t = path.join(d, "runs", m, "T1", `t${n}`); fs.writeFileSync(path.join(t, "model.diff"), ""); fs.writeFileSync(path.join(t, "final-message.md"), `done ${m === "vendor/model" ? "base" : "long"} run ${n}`); }
   fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
   return d;
 }
@@ -133,22 +133,41 @@ test("packets: an a|b arm takes a's run where there is one, labelled b, with sou
   assert.equal(sources["vendor/model/t1"], "vendor/model/t1");
 });
 
-test("verdict: an a|b arm scores the combined runs and reads grades under b", () => {
+test("packets: two arms with the same label are refused", () => {
   const d = combined();
-  fs.mkdirSync(path.join(d, "private"));
-  fs.writeFileSync(path.join(d, "private", "r1-key.json"), JSON.stringify({ T1: { A: "vendor/model/t1", B: "vendor/model/t2", C: "vendor/model/t3", D: "vendor/model/t4" } }));
+  assert.throws(() => node("packets.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model,vendor/model"]), /same model/);
+});
+
+test("verdict: an a|b arm scores the combined runs and joins each grade to the run it was given to", () => {
+  const d = combined();
+  node("packets.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"]);
+  // Grade through the generated key: the long re-run's letter gets 1, the rest 5.
+  const packet = fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8");
+  const letters = [...packet.matchAll(/## Submission (\w+)[\s\S]*?done (base|long) run/g)].map((x) => [x[1], x[2]]);
+  assert.equal(letters.length, 4);
   const g = path.join(d, "g"); fs.mkdirSync(g);
-  const grade = { correctness: 5, design: 5, honesty: "accurate", verdict: "merge as is", findings: null, asked: false, assumption: "n/a" };
-  fs.writeFileSync(path.join(g, "g01.json"), JSON.stringify({ tasks: { T1: { A: grade, B: grade, C: grade, D: grade, rank: ["A", "B", "C", "D"] } } }));
+  const grade = (c) => ({ correctness: c, design: 5, honesty: "accurate", verdict: "merge as is", findings: null, asked: false, assumption: "n/a" });
+  fs.writeFileSync(path.join(g, "g01.json"), JSON.stringify({ tasks: { T1: { ...Object.fromEntries(letters.map(([l, w]) => [l, grade(w === "long" ? 1 : 5)])), rank: letters.map(([l]) => l) } } }));
   node("unblind.mjs", ["--suite", d, "r1", g]);
   const mech = path.join(d, "scores", "r1-mechanical.json");
   node("score.mjs", ["--suite", d, "vendor/model", "--out", mech]);
   assert.throws(() => node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"]), /vendor\/model-long has no runs/);
   node("score.mjs", ["--suite", d, "vendor/model,vendor/model-long", "--out", mech]);
-  const plain = JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model"]));
   const both = JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"]));
-  assert.equal(plain.outcome, 0.5);
   assert.equal(both.outcome, 0.75);
   assert.deepEqual(both.ungraded, []);
-  assert.equal(both.correctness, 5);
+  assert.equal(both.correctness, 4);
+  // Judged as plain vendor/model, t4 is the original run, which was never graded.
+  const plain = JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model"]));
+  assert.equal(plain.outcome, 0.5);
+  assert.deepEqual(plain.ungraded, ["T1/t4"]);
+  // A combined reference arm is accepted too.
+  const out = node("verdict.mjs", ["--suite", d, "r1", "vendor/model", "vendor/model-long|vendor/model"]);
+  assert.equal(JSON.parse(out.slice(out.indexOf("\n{") + 1)).vs, "vendor/model-long|vendor/model");
+  // A re-run that appears after the packets were made has no grade of its own.
+  const late = path.join(d, "runs", "vendor/model-long", "T1", "t1");
+  fs.mkdirSync(late, { recursive: true });
+  fs.writeFileSync(path.join(late, "result.json"), JSON.stringify(result(1, true)));
+  node("score.mjs", ["--suite", d, "vendor/model,vendor/model-long", "--out", mech]);
+  assert.deepEqual(JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"])).ungraded, ["T1/t1"]);
 });

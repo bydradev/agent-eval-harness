@@ -22,6 +22,9 @@ const [round, ms, tr] = args;
 if (!ms) throw new Error("usage: packets.mjs --suite <dir> <round> <arm[,arm]> [trials, default: all present]");
 // Default: every trial folder present (t1, t2, ...), as score.mjs scores them.
 const arms = ms.split(",").map((a) => a.split("|")), models = arms.flat(), only = tr ? new Set(tr.split(",").map(Number)) : null;
+// Two arms with one label would share submission names, and grades would overwrite each other.
+const labels = arms.map((alts) => alts.at(-1));
+if (new Set(labels).size !== labels.length) throw new Error(`two arms end in the same model (${labels.join(", ")}): each arm needs its own label`);
 // Only folders count (a stray file such as .DS_Store isn't a task or a trial).
 const isDir = (d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };
 const trialsOf = (m, t) => { const d = path.join(root, "runs", m, t); return (isDir(d) ? fs.readdirSync(d) : []).filter((x) => /^t\d+$/.test(x)).map((x) => Number(x.slice(1))).filter((n) => !only || only.has(n)).sort((a, b) => a - b); };

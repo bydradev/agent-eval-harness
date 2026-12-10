@@ -31,11 +31,20 @@ const G = JSON.parse(fs.readFileSync(path.join(root, "grading", round, "grades.j
 const std = Object.keys(S.tasks).filter((t) => tierOf(C, t) === "standard");
 
 // An arm's scored runs for one task: per trial, the first of its models with a run.
+// A plain model's runs are exactly score.mjs's.
 const runsOf = (arm, t) => {
   const alts = arm.split("|"), byTrial = new Map();
-  for (const a of alts) for (const r of S.tasks[t][a]?.runs || []) if (!byTrial.has(r.trial)) byTrial.set(r.trial, r);
+  if (alts.length === 1) return (S.tasks[t][arm]?.runs || []).map((r) => ({ ...r, src: arm }));
+  for (const a of alts) for (const r of S.tasks[t][a]?.runs || []) if (!byTrial.has(r.trial)) byTrial.set(r.trial, { ...r, src: a });
   return [...byTrial.values()].sort((p, q) => p.trial - q.trial);
 };
+// Which folder each graded submission came from (packets.mjs). A grade counts
+// only for the run it was given to: if a's run appeared after the packets were
+// made, or the round was packed differently, that run is ungraded.
+const sourcesFile = path.join(root, "private", `${round}-sources.json`);
+const SOURCES = fs.existsSync(sourcesFile) ? JSON.parse(fs.readFileSync(sourcesFile, "utf8")) : null;
+if (!SOURCES && [model, ref].some((x) => x?.includes("|"))) throw new Error(`missing ${sourcesFile}: make this round's packets with the same arms`);
+const gradedRun = (t, label, r) => { const s = SOURCES?.[t]?.[`${label}/t${r.trial}`]; return s === undefined ? r.src === label : s === `${r.src}/t${r.trial}`; };
 // Grades are under the arm's last model (packets.mjs labels "a|b" as b).
 const labelOf = (arm) => arm.split("|").at(-1);
 // A combined arm must not silently fall back: each of its models needs runs here.
@@ -50,7 +59,7 @@ const stats = (arm) => {
   const required = Object.entries(REQUIRED).every(([t, names]) => { const rs = S.tasks[t] ? runsOf(arm, t) : []; return rs.length > 0 && rs.every((r) => !r.infra_gave_up && names.every((n) => !r.failed.includes(n))); }); // a given-up run ran no checks
   // Every scored standard-task run must have a grade (matched by task and
   // trial), or the averages would leave out exactly the submissions not seen.
-  const ungraded = std.flatMap((t) => runsOf(arm, t).filter((r) => !(G.rows || []).find((row) => row.task === t)?.[`${m}/t${r.trial}`]).map((r) => `${t}/t${r.trial}`));
+  const ungraded = std.flatMap((t) => runsOf(arm, t).filter((r) => !(G.rows || []).find((row) => row.task === t)?.[`${m}/t${r.trial}`] || !gradedRun(t, m, r)).map((r) => `${t}/t${r.trial}`));
   return {
     ungraded,
     outcome: withOutcome.filter((r) => r.outcome).length / withOutcome.length,
