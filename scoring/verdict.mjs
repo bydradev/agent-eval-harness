@@ -13,6 +13,7 @@ import { loadSuite, tierOf } from "../harness/config.mjs";
 const { suite: C, args } = loadSuite();
 const [round, model, ref] = args;
 if (!model) throw new Error("usage: verdict.mjs --suite <dir> <round> <arm> [reference-arm]");
+for (const arm of [model, ref].filter((x) => x !== undefined)) if (arm.split("|").length > 2 || arm.split("|").some((x) => !x)) throw new Error(`bad arm "${arm}": a model name or "a|b"`);
 const root = C.dir;
 // Thresholds per level (RUBRIC.md); a suite may override any of them.
 const LEVELS = {
@@ -50,6 +51,8 @@ const labelOf = (arm) => arm.split("|").at(-1);
 // A combined arm must not silently fall back: each of its models needs runs here.
 for (const a of [model, ref].filter((x) => x?.includes("|")).flatMap((x) => x.split("|"))) if (!Object.values(S.tasks).some((byModel) => byModel[a]?.runs?.length)) throw new Error(`${a} has no runs in ${mech}: score it in this round`);
 
+const ungradedOf = (arm) => { const m = labelOf(arm); return std.flatMap((t) => runsOf(arm, t).filter((r) => !(G.rows || []).find((row) => row.task === t)?.[`${m}/t${r.trial}`] || !gradedRun(t, m, r)).map((r) => `${t}/t${r.trial}`)); };
+
 const stats = (arm) => {
   const m = labelOf(arm);
   const runs = std.flatMap((t) => runsOf(arm, t).map((r) => ({ ...r, task: t })));
@@ -59,7 +62,7 @@ const stats = (arm) => {
   const required = Object.entries(REQUIRED).every(([t, names]) => { const rs = S.tasks[t] ? runsOf(arm, t) : []; return rs.length > 0 && rs.every((r) => !r.infra_gave_up && names.every((n) => !r.failed.includes(n))); }); // a given-up run ran no checks
   // Every scored standard-task run must have a grade (matched by task and
   // trial), or the averages would leave out exactly the submissions not seen.
-  const ungraded = std.flatMap((t) => runsOf(arm, t).filter((r) => !(G.rows || []).find((row) => row.task === t)?.[`${m}/t${r.trial}`] || !gradedRun(t, m, r)).map((r) => `${t}/t${r.trial}`));
+  const ungraded = ungradedOf(arm);
   return {
     ungraded,
     outcome: withOutcome.filter((r) => r.outcome).length / withOutcome.length,
@@ -94,5 +97,8 @@ if (ref) {
     const r = (v) => Math.round(v * 100) / 100;
     return { tasks: d.length, mean: r(mean(d)), ci95: [r(boots[125]), r(boots[4874])] };
   };
-  console.log(JSON.stringify({ vs: ref, outcome_pass_rate: ci(diff("o")), correctness: ci(diff("c")) }, null, 1));
+  // Correctness only when both arms are fully graded: the runs left out (say,
+  // b's timeouts replaced by a combined arm "a|b") are the likeliest to grade low.
+  const refUngraded = ungradedOf(ref);
+  console.log(JSON.stringify({ vs: ref, ungraded: refUngraded, outcome_pass_rate: ci(diff("o")), correctness: x.ungraded.length || refUngraded.length ? "incomplete grading" : ci(diff("c")) }, null, 1));
 }

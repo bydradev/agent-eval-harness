@@ -43,8 +43,11 @@ Plus a rank of all submissions per task, best first.
 Computed by `node scoring/verdict.mjs --suite <dir> <round> <arm> [reference-arm]` from the mechanical
 scores and the grades, on standard tasks (hard tasks, the suite's `task_tiers`, are reported alone).
 A combined arm `"a|b"` takes `a`'s run for each task and trial where there is one and `b`'s
-otherwise, both in the packets and in the verdict; it is graded under `b`'s name, and
-`private/<round>-sources.json` records which folder each run came from.
+otherwise (a run exists when its trial folder has a `result.json`), both in the packets and
+in the verdict; it is graded under `b`'s name, and `private/<round>-sources.json` records
+which folder each run came from. A grade counts only for the run it was given to, so the
+packets must be made with the same arms, and a combined arm and `b` can't share a round. The
+reference comparison prints correctness only when both arms are fully graded.
 
 | Verdict | All of |
 |---|---|

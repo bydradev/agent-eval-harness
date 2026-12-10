@@ -133,9 +133,31 @@ test("packets: an a|b arm takes a's run where there is one, labelled b, with sou
   assert.equal(sources["vendor/model/t1"], "vendor/model/t1");
 });
 
-test("packets: two arms with the same label are refused", () => {
+test("packets: overlapping or malformed arms are refused", () => {
   const d = combined();
-  assert.throws(() => node("packets.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model,vendor/model"]), /same model/);
+  for (const arms of ["vendor/model-long|vendor/model,vendor/model", "vendor/model-long|vendor/model,vendor/model-long"]) assert.throws(() => node("packets.mjs", ["--suite", d, "r1", arms]), /more than one arm/);
+  for (const arms of ["|vendor/model", "vendor/model|", "vendor/model,", "a|b|vendor/model"]) assert.throws(() => node("packets.mjs", ["--suite", d, "r1", arms]), /bad arms/);
+  assert.throws(() => node("verdict.mjs", ["--suite", d, "r1", "vendor/model|"]), /bad arm/);
+});
+
+test("packets: an a|b arm redacts a's name, and falls back to b where a's trial folder has no result", () => {
+  const d = combined();
+  const cfg = JSON.parse(fs.readFileSync(path.join(d, "eval.config.json"), "utf8"));
+  cfg.models["acme/zeta"] = cfg.models["vendor/model"];
+  fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify(cfg));
+  const r = path.join(d, "runs", "acme/zeta", "T1");
+  fs.mkdirSync(path.join(r, "t4"), { recursive: true });
+  fs.mkdirSync(path.join(r, "t3"), { recursive: true }); // started, never finished: no result.json
+  fs.writeFileSync(path.join(r, "t4", "result.json"), JSON.stringify(result(4, true)));
+  fs.writeFileSync(path.join(r, "t4", "model.diff"), "");
+  fs.writeFileSync(path.join(r, "t4", "final-message.md"), "done long run 4, signed acme/zeta");
+  node("packets.mjs", ["--suite", d, "r1", "acme/zeta|vendor/model"]);
+  const packet = fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8");
+  assert.ok(packet.includes("done long run 4"));
+  assert.ok(!/zeta/i.test(packet), "a's name is redacted");
+  const sources = JSON.parse(fs.readFileSync(path.join(d, "private", "r1-sources.json"), "utf8")).T1;
+  assert.equal(sources["vendor/model/t4"], "acme/zeta/t4");
+  assert.equal(sources["vendor/model/t3"], "vendor/model/t3");
 });
 
 test("verdict: an a|b arm scores the combined runs and joins each grade to the run it was given to", () => {
@@ -168,7 +190,14 @@ test("verdict: an a|b arm scores the combined runs and joins each grade to the r
   const out = node("verdict.mjs", ["--suite", d, "r1", "vendor/model", "vendor/model-long|vendor/model"]);
   const vs = JSON.parse(out.slice(out.indexOf("\n{") + 1));
   assert.equal(vs.vs, "vendor/model-long|vendor/model");
-  assert.equal(vs.correctness.mean, 1); // plain: t1-t3 graded 5; combined: 5, 5, 5 and the re-run's 1
+  // The plain model's t4 was never graded, so correctness isn't compared.
+  assert.equal(vs.correctness, "incomplete grading");
+  assert.equal(vs.outcome_pass_rate.mean, -0.25);
+  // The other way round, the reference's own gap is reported.
+  const rev = node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model", "vendor/model"]);
+  const rv = JSON.parse(rev.slice(rev.indexOf("\n{") + 1));
+  assert.deepEqual(rv.ungraded, ["T1/t4"]);
+  assert.equal(rv.correctness, "incomplete grading");
   // A re-run that appears after the packets were made has no grade of its own.
   const late = path.join(d, "runs", "vendor/model-long", "T1", "t1");
   fs.mkdirSync(late, { recursive: true });

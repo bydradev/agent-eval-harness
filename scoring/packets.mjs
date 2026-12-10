@@ -22,9 +22,11 @@ const [round, ms, tr] = args;
 if (!ms) throw new Error("usage: packets.mjs --suite <dir> <round> <arm[,arm]> [trials, default: all present]");
 // Default: every trial folder present (t1, t2, ...), as score.mjs scores them.
 const arms = ms.split(",").map((a) => a.split("|")), models = arms.flat(), only = tr ? new Set(tr.split(",").map(Number)) : null;
-// Two arms with one label would share submission names, and grades would overwrite each other.
-const labels = arms.map((alts) => alts.at(-1));
-if (new Set(labels).size !== labels.length) throw new Error(`two arms end in the same model (${labels.join(", ")}): each arm needs its own label`);
+// An empty name would redact every character of every packet.
+if (arms.some((alts) => alts.length > 2 || alts.some((x) => !x))) throw new Error(`bad arms "${ms}": each is a model name or "a|b", separated by commas`);
+// A model in two arms would be packed twice, and two arms with one label
+// would share submission names, so grades would overwrite each other.
+if (new Set(models).size !== models.length) throw new Error(`a model appears in more than one arm (${ms}): a combined arm "a|b" and b can't be graded in one round`);
 // Only folders count (a stray file such as .DS_Store isn't a task or a trial).
 const isDir = (d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };
 const trialsOf = (m, t) => { const d = path.join(root, "runs", m, t); return (isDir(d) ? fs.readdirSync(d) : []).filter((x) => /^t\d+$/.test(x)).map((x) => Number(x.slice(1))).filter((n) => !only || only.has(n)).sort((a, b) => a - b); };

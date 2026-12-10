@@ -123,7 +123,7 @@ node scoring/unblind.mjs      --suite <dir> r1 <grades-dir>
 node scoring/verdict.mjs      --suite <dir> r1 <arm> [reference-arm]
 ```
 
-An arm is a model name, or `"a|b"` (quoted in a shell) to combine two: for each task and trial, `a`'s run where there is one and `b`'s otherwise, labelled `b`. Use it when a model re-ran only some tasks under another name, such as with a longer time limit. Score both `a` and `b` in the round.
+An arm is a model name, or `"a|b"` (quoted in a shell) to combine two: for each task and trial, `a`'s run where there is one and `b`'s otherwise, labelled `b` (a run exists when its trial folder has a `result.json`). Use it when a model re-ran only some tasks under another name, such as with a longer time limit. Score both `a` and `b` in the round, and make the packets with the same arms the verdict uses. A combined arm and `b` itself can't be graded in the same round.
 
 [docs/RUBRIC.md](docs/RUBRIC.md) gives the grading protocol and the verdict rule. Graders are separate agents (or people) with no other context, each given only the prompt `grader-prompt.mjs` prints; they write the grades `unblind.mjs` reads. [docs/agent-guide.md](docs/agent-guide.md) walks through a full round.
 
