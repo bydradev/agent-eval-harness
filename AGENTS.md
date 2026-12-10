@@ -168,7 +168,8 @@ name in public.
   commit keeps its `Co-Authored-By:` trailer but carries no
   `Claude-Session:` trailer and no `Signed-off-by:` line, whatever the
   harness adds, except for the exact public footer defined below.
-- No email address but a noreply one. A trailer uses a GitHub
+- No email address but a noreply one, or the reporting address
+  `CODE_OF_CONDUCT.md` publishes. A trailer uses a GitHub
   noreply address (`ID+login@users.noreply.github.com`) or a tool's
   `noreply@` address, never the address of the account an agent works for,
   which its harness may give it. An example address uses `example.com`. A
