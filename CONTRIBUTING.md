@@ -1,6 +1,7 @@
 # Contributing
 
 Bug reports, feature requests, questions and pull requests are all welcome.
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Issues
 
@@ -33,6 +34,32 @@ Security issues go through private reporting instead; see
    the proxy or the evidence a run records should come with a test that
    shows a run can't get round it.
 5. Keep the harness free of tasks and results: those belong in a suite.
+6. If an AI tool helped write a commit, add the `Co-Authored-By:` trailer
+   that [AGENTS.md](AGENTS.md) describes. You are still responsible for the
+   change.
 
-By contributing, you agree that your contribution is licensed under the
-[Apache License 2.0](LICENSE), the licence of this repository.
+The maintainer reviews every pull request and decides whether it is merged.
+The repository's automated review and security scan run only on pull
+requests from branches in this repository, since a fork's runs get no
+secrets, so the maintainer reviews a pull request from a fork without them.
+Workflows on a pull request from anyone outside the repository's
+collaborators wait for the maintainer's approval before they run.
+
+## Licence of contributions
+
+Everything in this repository is [Apache-2.0](LICENSE), except
+[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), which is adapted from the
+Contributor Covenant and keeps its CC BY-SA 4.0 licence. A contribution is
+made under the licence of the path it changes, as Apache-2.0 section 5
+provides.
+
+## Forking
+
+Both licences permit forking, modification and redistribution, including
+commercially, on their own terms. This file governs only what is merged back.
+
+## Maintainer workflow
+
+[AGENTS.md](AGENTS.md) documents the branch, commit and release conventions the
+maintainer and AI assistants follow in this repository. Contributors follow the
+same commit and pull request conventions.

@@ -12,9 +12,17 @@ Nothing.
 
 ## Done
 
+- 2026-12-10: brought in line with gh-repo-bootstrapper and gh-agent-kit as a
+  public repository. Settings (by the operator's go-ahead): secret scanning
+  and push protection, CodeQL default setup with the same blocking ruleset,
+  approval for every outside contributor's workflow runs, wiki off,
+  description and topics. Files: the kit's code of conduct, its
+  `public-content` check (with one documented allowance) and AGENTS.md
+  section, and CONTRIBUTING.md in the kit's shape.
 - 2026-12-10: Apache-2.0 licence (as the operator's other public
   repositories), `SECURITY.md` and `CONTRIBUTING.md`, ahead of making the
-  repository public. History, PRs, issues and comments checked for private
+  repository public (made public and v0.2.0 released the same day, with
+  private vulnerability reporting on). History, PRs, issues and comments checked for private
   names, personal addresses and keys, and so were the logs of every
   Actions run that has them (106 of 152; the other 46 were skipped): none
   found.
@@ -39,12 +47,6 @@ Nothing.
 
 ## Not set up yet
 
-- 2026-12-10: the repository is still private. Right after making it
-  public, turn on private vulnerability reporting (Settings, Security; GitHub
-  offers it for public repositories only, and the API returns 404 for this
-  one while it is private), since `SECURITY.md` names it as the only
-  security channel. Then check that a signed-out visitor sees **Report a
-  vulnerability** under the Security tab.
 - 2026-12-08: no CI test workflow. Full coverage needs macOS: the sandbox
   self-tests (`tests/selftest.test.mjs`) use `sandbox-exec` and skip
   elsewhere.

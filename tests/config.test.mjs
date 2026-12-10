@@ -66,8 +66,8 @@ test("no private repository names or user paths in the harness code", () => {
 
 test("sandbox profile denies the suite, repositories and harness, even outside home", async () => {
   const { profile } = await import("../harness/sandbox.mjs");
-  const p = profile({ runSbx: "/private/tmp/0123456789", hostListen: [], denyPaths: ["/Users/Shared/suite", "/opt/repos"] });
-  assert.match(p, /\(deny file-read\* [^\n]*\(subpath "\/Users\/Shared\/suite"\)[^\n]*\(subpath "\/opt\/repos"\)/);
+  const p = profile({ runSbx: "/private/tmp/0123456789", hostListen: [], denyPaths: ["/Users/you/suite", "/opt/repos"] });
+  assert.match(p, /\(deny file-read\* [^\n]*\(subpath "\/Users\/you\/suite"\)[^\n]*\(subpath "\/opt\/repos"\)/);
 });
 
 test("nothing the harness runs after the model resolves programs through the model's PATH", () => {
