@@ -155,3 +155,55 @@ settings or label definitions, or rerunning a review, read the
 [kit maintenance guide](https://github.com/bydradev/gh-agent-kit/blob/main/docs/setup.md#maintaining-an-installation).
 
 <!-- gh-agent-kit:work-tracking:end -->
+
+### Public repository content
+
+This public repository narrows *Commits* and *Pull requests*. Keep private
+personal details out of files, commits, issues, PRs, comments and release
+notes. For cross-repository work, follow the task's instructions on what to
+name in public.
+
+- No claude.ai links but the generic `https://claude.ai/code` (no sessions,
+  projects, artifacts or chats) and no session, project or thread IDs. A
+  commit keeps its `Co-Authored-By:` trailer but carries no
+  `Claude-Session:` trailer and no `Signed-off-by:` line, whatever the
+  harness adds, except for the exact public footer defined below.
+- No email address but a noreply one. A trailer uses a GitHub
+  noreply address (`ID+login@users.noreply.github.com`) or a tool's
+  `noreply@` address, never the address of the account an agent works for,
+  which its harness may give it. An example address uses `example.com`. A
+  URL's user information (`scheme://user:password@host`) is not an address.
+- The sole additional email and sign-off exception is this exact standalone
+  line shown below (case and spacing must match, with nothing before or
+  after it). This permits known public literal content in any checked text,
+  not proof of the author's identity. It grants no exception to other addresses,
+  sign-offs or surrounding content; all other checks still apply. LF and
+  CRLF line endings are supported.
+- No paths from an agent's machine or project storage (`/mnt/`, `/home/`,
+  `/root/`, `/Users/`, `/workspace/`, `/Volumes/`, `~/`, scratch folders);
+  cite a report by its path in a public repository, or not at all. An
+  example path names its user `you`, as in `/Users/you/`.
+- A PR body may open with a harness attribution block (the hidden
+  `claude-projects-attribution` marker and its "Requested by" line). A squash
+  message never carries it: write it as the PR title, the body without that
+  block, then the trailers. The message reaches `main` with no PR run to
+  check it, so save it to a file and run the check on it with `--text=`
+  before merging.
+- Before pushing, and before posting a PR body or a comment, run
+  `node .github/scripts/public-content.mjs` with `--range=` and `--files=`
+  (`origin/main..HEAD`), `--title=`, `--pr-body=` or `--text=`. `--files=`
+  checks added lines except in the check's own script and tests. The
+  `public-content` workflow runs it on every PR and every push to `main`,
+  after the text is already on GitHub: when it fails, reword, and never
+  bypass or weaken it. Both files are this repository's copy of
+  gh-agent-kit's; the script's header says how it differs. Carry a kit
+  change over by hand.
+- Nothing from a private suite: no task prompts, plant or fix patches,
+  repository or task names, run results, diffs or grades. Examples use
+  `examples/suite/` or made-up names.
+
+The exact public footer:
+
+```text
+Signed-off-by: dependabot[bot] <support@github.com>
+```

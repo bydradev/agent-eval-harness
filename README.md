@@ -130,5 +130,7 @@ The proxy holds the key. The run never sees it: not in its environment, config, 
 
 Issues and pull requests are welcome; see [`CONTRIBUTING.md`](CONTRIBUTING.md)
 and [`SECURITY.md`](SECURITY.md) for private vulnerability reporting, which
-is the place for a way out of the sandbox. Licensed under
-[Apache-2.0](LICENSE).
+is the place for a way out of the sandbox. Everyone taking part follows the
+[code of conduct](CODE_OF_CONDUCT.md). Licensed under
+[Apache-2.0](LICENSE), except the code of conduct, which keeps its CC BY-SA
+4.0 licence.
