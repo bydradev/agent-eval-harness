@@ -81,7 +81,8 @@ if (ref) {
     const m = labelOf(arm);
     const rs = runsOf(arm, t).filter((r) => r.outcome !== null && r.outcome !== undefined);
     const row = G.rows.find((r) => r.task === t) || {};
-    const cs = Object.entries(row).filter(([k]) => k.startsWith(`${m}/`)).map(([, v]) => v.c);
+    // Only grades given to the runs this arm uses.
+    const cs = runsOf(arm, t).filter((r) => gradedRun(t, m, r)).map((r) => row[`${m}/t${r.trial}`]?.c).filter((c) => typeof c === "number");
     return [t, { o: rs.length ? rs.filter((r) => r.outcome).length / rs.length : null, c: cs.length ? cs.reduce((a, b) => a + b, 0) / cs.length : null }];
   }));
   const a = perTask(model), b = perTask(ref);

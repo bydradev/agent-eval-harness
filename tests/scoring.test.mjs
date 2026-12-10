@@ -163,7 +163,9 @@ test("verdict: an a|b arm scores the combined runs and joins each grade to the r
   assert.deepEqual(plain.ungraded, ["T1/t4"]);
   // A combined reference arm is accepted too.
   const out = node("verdict.mjs", ["--suite", d, "r1", "vendor/model", "vendor/model-long|vendor/model"]);
-  assert.equal(JSON.parse(out.slice(out.indexOf("\n{") + 1)).vs, "vendor/model-long|vendor/model");
+  const vs = JSON.parse(out.slice(out.indexOf("\n{") + 1));
+  assert.equal(vs.vs, "vendor/model-long|vendor/model");
+  assert.equal(vs.correctness.mean, 1); // plain: t1-t3 graded 5; combined: 5, 5, 5 and the re-run's 1
   // A re-run that appears after the packets were made has no grade of its own.
   const late = path.join(d, "runs", "vendor/model-long", "T1", "t1");
   fs.mkdirSync(late, { recursive: true });
