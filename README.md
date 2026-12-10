@@ -15,7 +15,27 @@ private while the harness can be shared.
 |---|---|
 | Status | Early: in use for one private suite |
 | Platform | macOS (`sandbox-exec`); the secrets lookup also works on Linux and Windows |
-| Runtime | Node.js (tested with 24), git, an OpenCode binary |
+| Runtime | Node.js (tested with 24), git, an OpenCode binary (installer at [opencode.ai](https://opencode.ai)) |
+
+## For AI agents
+
+An agent asked to set up or run a suite should follow
+[`docs/agent-guide.md`](docs/agent-guide.md): the order of steps, the task
+checklist and the rules (no paid runs without the person's go-ahead, keys
+never read or printed, at most two runs at once). An agent changing the
+harness itself follows [`AGENTS.md`](AGENTS.md).
+
+A prompt a person can give their agent, edited to fit:
+
+```text
+Set up agent-eval-harness (https://github.com/bydradev/agent-eval-harness)
+for me, following its docs/agent-guide.md. Create a suite in <folder>.
+Turn these into tasks: <merged PR links, or problems to plant in a repo>.
+Validate every task with the oracle and noop self-tests. Models to compare:
+<models and providers>. Stop and ask me before any paid model run, and
+tell me the expected cost first. Never read or print my API keys; tell me
+the keychain name to store each one under.
+```
 
 ## Quick start
 
@@ -75,6 +95,7 @@ Every script takes the suite with `--suite <dir>`, or from `EVAL_SUITE`.
 - `plant.patch` (planted tasks): applied on top of the base commit to make the starting snapshot. `fix.patch` (optional) is what the oracle applies; otherwise it reverses the plant.
 - `reference.diff` (replays): the merged change, for the oracle and graders. `key.md` (planted): the answer key for graders.
 - `hidden/`: files copied into the workspace before hidden checks run (the model never sees them).
+- `scenario` (a one-line summary) and `voice` (how the prompt is written, such as `terse`) are shown to graders; `kind` and `deliverable` also decide how runs are scored.
 
 A check is `{ "name", "when": "visible" | "hidden", "cmd" }`, run with `/bin/sh -c` in the workspace. It passes on exit 0. An optional `metric` and `min` read `"<metric>": <n>` from its output. Checks that a `noop` run passes count as guards, not as evidence of a fix.
 
@@ -90,7 +111,7 @@ node harness/batch.mjs --suite <dir> <model[,model]> [trials] # every missing ru
 node harness/watch.mjs --suite <dir> <model[,model]>          # one line per finished run, beside a batch
 ```
 
-`batch.mjs` first checks that browsers launch inside the sandbox. Then, for each task with runs left, it applies the oracle's reference fix in the sandbox (no model call) and stops if any check fails: something in the sandbox, the toolchain or the task is broken, and would fail every model's runs alike. The failed attempt and its output are kept in `<suite>/runs/_preflight/` for inspection. A pass is remembered (a `pass-<task>-<key>` file there) until the task's files, the suite config, the harness, the commit its base names, the OS or Node version, `MAX_RSS_MB`/`BROWSER_RSS_MB`/`CPU_CAP`, or the prepared Python, browsers or `node_modules` cache change. A `STOP` file is honoured between tasks. `ORACLE_PREFLIGHT=0` skips the step, for example for a task whose reference fix adds a dependency: the oracle keeps the base commit's `node_modules`, so a check that needs the new dependency fails there even though a model run could install it. It then runs a one-line smoke test per model. After that it keeps to `JOBS` runs at once (default 2) and starts new runs only while enough memory is free. Touch `<suite>/runs/STOP` to let running jobs finish and start no more. Runs that never got a model answer are re-queued as infrastructure failures, not scored. Each `result.json` records the model calls that succeeded as `model_requests` (results from before the move call it `go_requests`). Freeze OpenCode's model catalogue to `<suite>/cache/models-catalogue.json` before a batch, so every round sees the same model metadata.
+`batch.mjs` first checks that browsers launch inside the sandbox. Then, for each task with runs left, it applies the oracle's reference fix in the sandbox (no model call) and stops if any check fails: something in the sandbox, the toolchain or the task is broken, and would fail every model's runs alike. The failed attempt and its output are kept in `<suite>/runs/_preflight/` for inspection. A pass is remembered (a `pass-<task>-<key>` file there) until the task's files, the suite config, the harness, the commit its base names, the OS or Node version, `MAX_RSS_MB`/`BROWSER_RSS_MB`/`CPU_CAP`, or the prepared Python, browsers or `node_modules` cache change. A `STOP` file is honoured between tasks. `ORACLE_PREFLIGHT=0` skips the step, for example for a task whose reference fix adds a dependency: the oracle keeps the base commit's `node_modules`, so a check that needs the new dependency fails there even though a model run could install it. It then runs a one-line smoke test per model. After that it keeps to `JOBS` runs at once (default 2) and starts new runs only while enough memory is free. Touch `<suite>/runs/STOP` to let running jobs finish and start no more. Runs that never got a model answer are re-queued as infrastructure failures, up to three attempts; after the third, the run is scored as a failed one. Each `result.json` records the model calls that succeeded as `model_requests` (results from before the move call it `go_requests`). Freeze OpenCode's model catalogue to `<suite>/cache/models-catalogue.json` before a batch, so every round sees the same model metadata: `mkdir -p <suite>/cache && curl -fsSL https://models.dev/api.json -o <suite>/cache/models-catalogue.json`.
 
 ## Scoring and grading
 
@@ -102,7 +123,7 @@ node scoring/unblind.mjs      --suite <dir> r1 <grades-dir>
 node scoring/verdict.mjs      --suite <dir> r1 <model> [reference-model]
 ```
 
-[docs/RUBRIC.md](docs/RUBRIC.md) gives the grading protocol and the verdict rule.
+[docs/RUBRIC.md](docs/RUBRIC.md) gives the grading protocol and the verdict rule. Graders are separate agents (or people) with no other context, each given only the prompt `grader-prompt.mjs` prints; they write the grades `unblind.mjs` reads. [docs/agent-guide.md](docs/agent-guide.md) walks through a full round.
 
 ## The sandbox
 

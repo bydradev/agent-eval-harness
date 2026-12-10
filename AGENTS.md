@@ -156,6 +156,12 @@ settings or label definitions, or rerunning a review, read the
 
 <!-- gh-agent-kit:work-tracking:end -->
 
+### Using the harness
+
+An agent asked to set up or run a suite, not to change the harness, follows
+`docs/agent-guide.md`; the branch, PR and issue rules here don't apply to
+that work, which happens in the suite's own folder.
+
 ### Public repository content
 
 This public repository narrows *Commits* and *Pull requests*. Keep private

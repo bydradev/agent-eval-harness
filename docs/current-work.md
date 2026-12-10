@@ -12,6 +12,10 @@ Nothing.
 
 ## Done
 
+- 2026-12-10: a guide for AI agents that set up and run a suite
+  (`docs/agent-guide.md`), with a prompt a person can give their agent in
+  the README, the catalogue command, and `AGENTS.md` pointing to it
+  ([#20](https://github.com/bydradev/agent-eval-harness/issues/20)).
 - 2026-12-10: a `test` workflow runs `npm test` on `macos-latest` for every
   pull request and push to `main`, sandbox self-tests included (96/96, none
   skipped, on macOS 26.7 with Node 24). Its `tests` check is required on
