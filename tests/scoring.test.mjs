@@ -152,6 +152,9 @@ test("verdict: an a|b arm scores the combined runs and joins each grade to the r
   const mech = path.join(d, "scores", "r1-mechanical.json");
   node("score.mjs", ["--suite", d, "vendor/model", "--out", mech]);
   assert.throws(() => node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"]), /vendor\/model-long has no runs/);
+  // Scored but with no runs at all (score.mjs still writes an empty entry): refused too.
+  node("score.mjs", ["--suite", d, "vendor/model,vendor/model-none", "--out", mech]);
+  assert.throws(() => node("verdict.mjs", ["--suite", d, "r1", "vendor/model-none|vendor/model"]), /vendor\/model-none has no runs/);
   node("score.mjs", ["--suite", d, "vendor/model,vendor/model-long", "--out", mech]);
   const both = JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"]));
   assert.equal(both.outcome, 0.75);

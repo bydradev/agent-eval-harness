@@ -48,7 +48,7 @@ const gradedRun = (t, label, r) => { const s = SOURCES?.[t]?.[`${label}/t${r.tri
 // Grades are under the arm's last model (packets.mjs labels "a|b" as b).
 const labelOf = (arm) => arm.split("|").at(-1);
 // A combined arm must not silently fall back: each of its models needs runs here.
-for (const a of [model, ref].filter((x) => x?.includes("|")).flatMap((x) => x.split("|"))) if (!Object.values(S.tasks).some((byModel) => byModel[a])) throw new Error(`${a} has no runs in ${mech}: score it in this round`);
+for (const a of [model, ref].filter((x) => x?.includes("|")).flatMap((x) => x.split("|"))) if (!Object.values(S.tasks).some((byModel) => byModel[a]?.runs?.length)) throw new Error(`${a} has no runs in ${mech}: score it in this round`);
 
 const stats = (arm) => {
   const m = labelOf(arm);
