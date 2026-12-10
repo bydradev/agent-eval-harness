@@ -12,6 +12,9 @@ Nothing.
 
 ## Done
 
+- 2026-12-10: a `test` workflow runs `npm test` on `macos-latest` for every
+  pull request and push to `main`, sandbox self-tests included (96/96, none
+  skipped, on macOS 26.7 with Node 24).
 - 2026-12-10: brought in line with gh-repo-bootstrapper and gh-agent-kit as a
   public repository. Settings (by the operator's go-ahead): secret scanning
   and push protection, CodeQL default setup with the same blocking ruleset,
@@ -47,6 +50,4 @@ Nothing.
 
 ## Not set up yet
 
-- 2026-12-08: no CI test workflow. Full coverage needs macOS: the sandbox
-  self-tests (`tests/selftest.test.mjs`) use `sandbox-exec` and skip
-  elsewhere.
+Nothing.

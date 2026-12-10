@@ -30,7 +30,8 @@ Security issues go through private reporting instead; see
    `Release-As:` footer in the body count too, and the check names any
    mismatch.
 4. Run `npm test` on macOS, where the sandbox self-tests run (they skip
-   elsewhere), and add tests for what you change. A change to the sandbox,
+   elsewhere; the `test` check runs them on macOS for every pull request),
+   and add tests for what you change. A change to the sandbox,
    the proxy or the evidence a run records should come with a test that
    shows a run can't get round it.
 5. Keep the harness free of tasks and results: those belong in a suite.
