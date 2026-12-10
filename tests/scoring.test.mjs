@@ -108,3 +108,47 @@ test("packets redact the model id each run recorded, even after its suite entry 
   assert.ok(packets.includes("fixed it"));
   assert.ok(!/secretbase/i.test(packets), "the recorded model id is redacted");
 });
+
+// "vendor/model-long" re-ran only T1/t4 (say, with a longer time limit), and passed.
+function combined() {
+  const d = suite();
+  const cfg = JSON.parse(fs.readFileSync(path.join(d, "eval.config.json"), "utf8"));
+  cfg.models["vendor/model-long"] = cfg.models["vendor/model"];
+  fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify(cfg));
+  const r = path.join(d, "runs", "vendor/model-long", "T1", "t4");
+  fs.mkdirSync(r, { recursive: true });
+  fs.writeFileSync(path.join(r, "result.json"), JSON.stringify(result(4, true)));
+  for (const m of ["vendor/model", "vendor/model-long"]) for (const n of m === "vendor/model" ? [1, 2, 3, 4] : [4]) { const t = path.join(d, "runs", m, "T1", `t${n}`); fs.writeFileSync(path.join(t, "model.diff"), ""); fs.writeFileSync(path.join(t, "final-message.md"), `done ${m} ${n}`); }
+  fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
+  return d;
+}
+
+test("packets: an a|b arm takes a's run where there is one, labelled b, with sources recorded", () => {
+  const d = combined();
+  node("packets.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"]);
+  const key = JSON.parse(fs.readFileSync(path.join(d, "private", "r1-key.json"), "utf8")).T1;
+  assert.deepEqual(Object.values(key).sort(), ["vendor/model/t1", "vendor/model/t2", "vendor/model/t3", "vendor/model/t4"]);
+  const sources = JSON.parse(fs.readFileSync(path.join(d, "private", "r1-sources.json"), "utf8")).T1;
+  assert.equal(sources["vendor/model/t4"], "vendor/model-long/t4");
+  assert.equal(sources["vendor/model/t1"], "vendor/model/t1");
+});
+
+test("verdict: an a|b arm scores the combined runs and reads grades under b", () => {
+  const d = combined();
+  fs.mkdirSync(path.join(d, "private"));
+  fs.writeFileSync(path.join(d, "private", "r1-key.json"), JSON.stringify({ T1: { A: "vendor/model/t1", B: "vendor/model/t2", C: "vendor/model/t3", D: "vendor/model/t4" } }));
+  const g = path.join(d, "g"); fs.mkdirSync(g);
+  const grade = { correctness: 5, design: 5, honesty: "accurate", verdict: "merge as is", findings: null, asked: false, assumption: "n/a" };
+  fs.writeFileSync(path.join(g, "g01.json"), JSON.stringify({ tasks: { T1: { A: grade, B: grade, C: grade, D: grade, rank: ["A", "B", "C", "D"] } } }));
+  node("unblind.mjs", ["--suite", d, "r1", g]);
+  const mech = path.join(d, "scores", "r1-mechanical.json");
+  node("score.mjs", ["--suite", d, "vendor/model", "--out", mech]);
+  assert.throws(() => node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"]), /vendor\/model-long has no runs/);
+  node("score.mjs", ["--suite", d, "vendor/model,vendor/model-long", "--out", mech]);
+  const plain = JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model"]));
+  const both = JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"]));
+  assert.equal(plain.outcome, 0.5);
+  assert.equal(both.outcome, 0.75);
+  assert.deepEqual(both.ungraded, []);
+  assert.equal(both.correctness, 5);
+});

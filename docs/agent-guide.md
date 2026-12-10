@@ -204,6 +204,12 @@ re-run. Use a new round name (`r2`, ...) and an empty grades folder for each
 new set of packets: letters are reassigned when the submissions change, and
 `unblind.mjs` reads every grade file in the folder.
 
+If a model re-ran only some tasks under another name (for example
+`<model>-60m` with a longer time limit), judge the combined arm: write it
+`"<model>-60m|<model>"` in `packets.mjs` and `verdict.mjs`, quoted. Each task
+and trial then uses the re-run where there is one and the original
+otherwise, and is graded under `<model>`. Score both names in the round.
+
 `packets.mjs` writes one blind packet per task to
 `<suite>/grading/r1/packets/<task>.md` (with whole long diffs under
 `packets/<task>/`) and the unblinding key to `<suite>/private/`. Grading
@@ -226,7 +232,7 @@ follows the rubric:
 
    ```sh
    node scoring/unblind.mjs --suite <suite> r1 <grades-dir>
-   node scoring/verdict.mjs --suite <suite> r1 <model> [reference-model]
+   node scoring/verdict.mjs --suite <suite> r1 <arm> [reference-arm]
    ```
 
 Report scores with their spread: a few points' difference on a handful of

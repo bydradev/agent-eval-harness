@@ -117,11 +117,13 @@ node harness/watch.mjs --suite <dir> <model[,model]>          # one line per fin
 
 ```sh
 ROUND=r1 node scoring/score.mjs --suite <dir> <model[,model]>   # scores/r1-mechanical.json
-node scoring/packets.mjs      --suite <dir> r1 <model[,model]>  # blind packets + private/r1-key.json
+node scoring/packets.mjs      --suite <dir> r1 <arm[,arm]>      # blind packets + private/r1-key.json
 node scoring/grader-prompt.mjs --suite <dir> r1 g01 T1,T2 <packet-dir> <out-dir>
 node scoring/unblind.mjs      --suite <dir> r1 <grades-dir>
-node scoring/verdict.mjs      --suite <dir> r1 <model> [reference-model]
+node scoring/verdict.mjs      --suite <dir> r1 <arm> [reference-arm]
 ```
+
+An arm is a model name, or `"a|b"` (quoted in a shell) to combine two: for each task and trial, `a`'s run where there is one and `b`'s otherwise, labelled `b`. Use it when a model re-ran only some tasks under another name, such as with a longer time limit. Score both `a` and `b` in the round.
 
 [docs/RUBRIC.md](docs/RUBRIC.md) gives the grading protocol and the verdict rule. Graders are separate agents (or people) with no other context, each given only the prompt `grader-prompt.mjs` prints; they write the grades `unblind.mjs` reads. [docs/agent-guide.md](docs/agent-guide.md) walks through a full round.
 

@@ -1,15 +1,18 @@
 #!/usr/bin/env node
-// node scoring/verdict.mjs --suite <dir> <round> <model> [reference-model]
+// node scoring/verdict.mjs --suite <dir> <round> <arm> [reference-arm]
 // Applies the daily-driver rule (docs/RUBRIC.md; thresholds overridable in the
 // suite's "verdict") to standard tasks, and
 // compares the model with the reference task by task (95% bootstrap interval).
+// An arm is a model name, or "a|b": per task and trial, a's run where there is
+// one and b's otherwise, graded under b's label (as packets.mjs packs it).
+// The round's scores must include both a and b.
 import fs from "node:fs";
 import path from "node:path";
 import { loadSuite, tierOf } from "../harness/config.mjs";
 
 const { suite: C, args } = loadSuite();
 const [round, model, ref] = args;
-if (!model) throw new Error("usage: verdict.mjs --suite <dir> <round> <model> [reference-model]");
+if (!model) throw new Error("usage: verdict.mjs --suite <dir> <round> <arm> [reference-arm]");
 const root = C.dir;
 // Thresholds per level (RUBRIC.md); a suite may override any of them.
 const LEVELS = {
@@ -27,15 +30,27 @@ const S = JSON.parse(fs.readFileSync(mech, "utf8"));
 const G = JSON.parse(fs.readFileSync(path.join(root, "grading", round, "grades.json"), "utf8"));
 const std = Object.keys(S.tasks).filter((t) => tierOf(C, t) === "standard");
 
-const stats = (m) => {
-  const runs = std.flatMap((t) => (S.tasks[t][m]?.runs || []).map((r) => ({ ...r, task: t })));
+// An arm's scored runs for one task: per trial, the first of its models with a run.
+const runsOf = (arm, t) => {
+  const alts = arm.split("|"), byTrial = new Map();
+  for (const a of alts) for (const r of S.tasks[t][a]?.runs || []) if (!byTrial.has(r.trial)) byTrial.set(r.trial, r);
+  return [...byTrial.values()].sort((p, q) => p.trial - q.trial);
+};
+// Grades are under the arm's last model (packets.mjs labels "a|b" as b).
+const labelOf = (arm) => arm.split("|").at(-1);
+// A combined arm must not silently fall back: each of its models needs runs here.
+for (const a of [model, ref].filter((x) => x?.includes("|")).flatMap((x) => x.split("|"))) if (!Object.values(S.tasks).some((byModel) => byModel[a])) throw new Error(`${a} has no runs in ${mech}: score it in this round`);
+
+const stats = (arm) => {
+  const m = labelOf(arm);
+  const runs = std.flatMap((t) => runsOf(arm, t).map((r) => ({ ...r, task: t })));
   const withOutcome = runs.filter((r) => r.outcome !== null && r.outcome !== undefined);
   // No grades at all for this model: empty, so the verdict is "incomplete grading".
   const g = G.summary[m] ?? { misleading: [], correctness: null, design: null, findings: { recall: null, false_positives_per_report: null } };
-  const required = Object.entries(REQUIRED).every(([t, names]) => { const rs = S.tasks[t]?.[m]?.runs || []; return rs.length > 0 && rs.every((r) => !r.infra_gave_up && names.every((n) => !r.failed.includes(n))); }); // a given-up run ran no checks
+  const required = Object.entries(REQUIRED).every(([t, names]) => { const rs = S.tasks[t] ? runsOf(arm, t) : []; return rs.length > 0 && rs.every((r) => !r.infra_gave_up && names.every((n) => !r.failed.includes(n))); }); // a given-up run ran no checks
   // Every scored standard-task run must have a grade (matched by task and
   // trial), or the averages would leave out exactly the submissions not seen.
-  const ungraded = std.flatMap((t) => (S.tasks[t][m]?.runs || []).filter((r) => !(G.rows || []).find((row) => row.task === t)?.[`${m}/t${r.trial}`]).map((r) => `${t}/t${r.trial}`));
+  const ungraded = std.flatMap((t) => runsOf(arm, t).filter((r) => !(G.rows || []).find((row) => row.task === t)?.[`${m}/t${r.trial}`]).map((r) => `${t}/t${r.trial}`));
   return {
     ungraded,
     outcome: withOutcome.filter((r) => r.outcome).length / withOutcome.length,
@@ -53,8 +68,9 @@ console.log(JSON.stringify({ model, ...x, verdict: x.ungraded.length ? "incomple
 
 if (ref) {
   // Per task: difference in outcome pass rate and in mean graded correctness.
-  const perTask = (m) => Object.fromEntries(std.map((t) => {
-    const rs = (S.tasks[t][m]?.runs || []).filter((r) => r.outcome !== null && r.outcome !== undefined);
+  const perTask = (arm) => Object.fromEntries(std.map((t) => {
+    const m = labelOf(arm);
+    const rs = runsOf(arm, t).filter((r) => r.outcome !== null && r.outcome !== undefined);
     const row = G.rows.find((r) => r.task === t) || {};
     const cs = Object.entries(row).filter(([k]) => k.startsWith(`${m}/`)).map(([, v]) => v.c);
     return [t, { o: rs.length ? rs.filter((r) => r.outcome).length / rs.length : null, c: cs.length ? cs.reduce((a, b) => a + b, 0) / cs.length : null }];
