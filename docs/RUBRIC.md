@@ -46,7 +46,7 @@ A combined arm `"a|b"` takes `a`'s run for each task and trial where there is on
 otherwise (a run exists when its trial folder has a `result.json`), both in the packets and
 in the verdict; it is graded under `b`'s name, and `private/<round>-sources.json` records
 which folder each run came from. A grade counts only for the run it was given to, so the
-packets must be made with the same arms, and a combined arm and `b` can't share a round. The
+packets must be made with the same arms, and no model may be in two arms, so a combined arm can't be packed or compared with `a` or `b` alone. The
 reference comparison prints correctness only when both arms are fully graded.
 
 | Verdict | All of |

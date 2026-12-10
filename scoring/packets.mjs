@@ -26,7 +26,7 @@ const arms = ms.split(",").map((a) => a.split("|")), models = arms.flat(), only 
 if (arms.some((alts) => alts.length > 2 || alts.some((x) => !x))) throw new Error(`bad arms "${ms}": each is a model name or "a|b", separated by commas`);
 // A model in two arms would be packed twice, and two arms with one label
 // would share submission names, so grades would overwrite each other.
-if (new Set(models).size !== models.length) throw new Error(`a model appears in more than one arm (${ms}): a combined arm "a|b" and b can't be graded in one round`);
+if (new Set(models).size !== models.length) throw new Error(`a model appears in more than one arm (${ms}): no model may be in two arms, so a combined arm "a|b" can't be packed with a or b alone`);
 // Only folders count (a stray file such as .DS_Store isn't a task or a trial).
 const isDir = (d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };
 const trialsOf = (m, t) => { const d = path.join(root, "runs", m, t); return (isDir(d) ? fs.readdirSync(d) : []).filter((x) => /^t\d+$/.test(x)).map((x) => Number(x.slice(1))).filter((n) => !only || only.has(n)).sort((a, b) => a - b); };

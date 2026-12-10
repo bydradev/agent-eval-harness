@@ -186,18 +186,23 @@ test("verdict: an a|b arm scores the combined runs and joins each grade to the r
   const plain = JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model"]));
   assert.equal(plain.outcome, 0.5);
   assert.deepEqual(plain.ungraded, ["T1/t4"]);
-  // A combined reference arm is accepted too.
-  const out = node("verdict.mjs", ["--suite", d, "r1", "vendor/model", "vendor/model-long|vendor/model"]);
+  // A combined arm can't be compared with one of its own models.
+  for (const [m, r] of [["vendor/model", "vendor/model-long|vendor/model"], ["vendor/model-long|vendor/model", "vendor/model-long"]]) assert.throws(() => node("verdict.mjs", ["--suite", d, "r1", m, r]), /share a model/);
+  // A combined reference arm against another model: its ungraded runs are
+  // listed, and correctness isn't compared (vendor/ref was never graded).
+  const cfg = JSON.parse(fs.readFileSync(path.join(d, "eval.config.json"), "utf8"));
+  cfg.models["vendor/ref"] = cfg.models["vendor/model"];
+  fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify(cfg));
+  for (const [n, pass] of [[1, true], [2, false]]) { const rd = path.join(d, "runs", "vendor/ref", "T1", `t${n}`); fs.mkdirSync(rd, { recursive: true }); fs.writeFileSync(path.join(rd, "result.json"), JSON.stringify(result(n, pass))); }
+  node("score.mjs", ["--suite", d, "vendor/model,vendor/model-long,vendor/ref", "--out", mech]);
+  const out = node("verdict.mjs", ["--suite", d, "r1", "vendor/ref", "vendor/model-long|vendor/model"]);
   const vs = JSON.parse(out.slice(out.indexOf("\n{") + 1));
   assert.equal(vs.vs, "vendor/model-long|vendor/model");
-  // The plain model's t4 was never graded, so correctness isn't compared.
-  assert.equal(vs.correctness, "incomplete grading");
+  assert.deepEqual(vs.ungraded, []);
   assert.equal(vs.outcome_pass_rate.mean, -0.25);
-  // The other way round, the reference's own gap is reported.
-  const rev = node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model", "vendor/model"]);
-  const rv = JSON.parse(rev.slice(rev.indexOf("\n{") + 1));
-  assert.deepEqual(rv.ungraded, ["T1/t4"]);
-  assert.equal(rv.correctness, "incomplete grading");
+  assert.equal(vs.correctness, "incomplete grading");
+  const rev = node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model", "vendor/ref"]);
+  assert.deepEqual(JSON.parse(rev.slice(rev.indexOf("\n{") + 1)).ungraded, ["T1/t1", "T1/t2"]);
   // A re-run that appears after the packets were made has no grade of its own.
   const late = path.join(d, "runs", "vendor/model-long", "T1", "t1");
   fs.mkdirSync(late, { recursive: true });

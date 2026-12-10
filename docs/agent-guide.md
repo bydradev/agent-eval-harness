@@ -209,9 +209,9 @@ If a model re-ran only some tasks under another name (for example
 `"<model>-60m|<model>"` in `packets.mjs` and `verdict.mjs`, quoted. Each task
 and trial then uses the re-run where there is one and the original
 otherwise, and is graded under `<model>`. Score both names in the round,
-and make the packets with the same arms the verdict uses. The combined arm
-and `<model>` alone can't be graded in the same round, so compare the
-combined arm with the reference model, not with `<model>`.
+and make the packets with the same arms the verdict uses. No model may be
+in two arms, so the combined arm can't be packed or compared with
+`<model>` or `<model>-60m` alone: compare it with the reference model.
 
 `packets.mjs` writes one blind packet per task to
 `<suite>/grading/r1/packets/<task>.md` (with whole long diffs under

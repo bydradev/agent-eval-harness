@@ -14,6 +14,8 @@ const { suite: C, args } = loadSuite();
 const [round, model, ref] = args;
 if (!model) throw new Error("usage: verdict.mjs --suite <dir> <round> <arm> [reference-arm]");
 for (const arm of [model, ref].filter((x) => x !== undefined)) if (arm.split("|").length > 2 || arm.split("|").some((x) => !x)) throw new Error(`bad arm "${arm}": a model name or "a|b"`);
+// As in packets.mjs: arms sharing a model can't both be graded in one round.
+if (ref !== undefined && model.split("|").some((m) => ref.split("|").includes(m))) throw new Error(`"${model}" and "${ref}" share a model: no model may be in two arms`);
 const root = C.dir;
 // Thresholds per level (RUBRIC.md); a suite may override any of them.
 const LEVELS = {
