@@ -1,8 +1,12 @@
 #!/usr/bin/env node
-// node scoring/packets.mjs --suite <dir> <round> <model[,model]> [trials, default: all present] : one blind
+// node scoring/packets.mjs --suite <dir> <round> <arm[,arm]> [trials, default: all present] : one blind
 // packet per task with the prompt, answer key or reference diff, and each
 // model's submissions (diff, final message, check results) under shuffled
 // letters. Key -> <suite>/private/<round>-key.json (graders never see it).
+// An arm is a model name, or "a|b" to take a's run for each task and trial
+// where there is one and b's otherwise (e.g. a re-run with a longer time
+// limit). The arm is labelled b; each run's real folder goes to
+// <suite>/private/<round>-sources.json.
 // v2: no time, steps or "stopped by the harness" banner (they identify the
 // model); model names and machine paths redacted; diffs over 20k characters
 // are cut in the packet and given whole in packets/<task>/<letter>.diff.
@@ -15,9 +19,14 @@ import { loadSuite } from "../harness/config.mjs";
 const { suite: C, args } = loadSuite();
 const root = C.dir;
 const [round, ms, tr] = args;
-if (!ms) throw new Error("usage: packets.mjs --suite <dir> <round> <model[,model]> [trials, default: all present]");
+if (!ms) throw new Error("usage: packets.mjs --suite <dir> <round> <arm[,arm]> [trials, default: all present]");
 // Default: every trial folder present (t1, t2, ...), as score.mjs scores them.
-const models = ms.split(","), only = tr ? new Set(tr.split(",").map(Number)) : null;
+const arms = ms.split(",").map((a) => a.split("|")), models = arms.flat(), only = tr ? new Set(tr.split(",").map(Number)) : null;
+// An empty name would redact every character of every packet.
+if (arms.some((alts) => alts.length > 2 || alts.some((x) => !x))) throw new Error(`bad arms "${ms}": each is a model name or "a|b", separated by commas`);
+// A model in two arms would be packed twice, and two arms with one label
+// would share submission names, so grades would overwrite each other.
+if (new Set(models).size !== models.length) throw new Error(`a model appears in more than one arm (${ms}): no model may be in two arms, so a combined arm "a|b" can't be packed with a or b alone`);
 // Only folders count (a stray file such as .DS_Store isn't a task or a trial).
 const isDir = (d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };
 const trialsOf = (m, t) => { const d = path.join(root, "runs", m, t); return (isDir(d) ? fs.readdirSync(d) : []).filter((x) => /^t\d+$/.test(x)).map((x) => Number(x.slice(1))).filter((n) => !only || only.has(n)).sort((a, b) => a - b); };
@@ -55,17 +64,20 @@ const blindDiff = (d, repoNames) => d.split("\n").map((l) => (l.startsWith("+") 
 const repoNamesFor = (repo, base) => { try { return new Set(execFileSync("git", ["-C", path.join(C.reposDir, repo), "grep", "-ohiE", MODEL_RE.source.replace(/\(\?:/g, "("), base], { encoding: "utf8", maxBuffer: 1 << 26 }).split("\n").filter(Boolean).map((x) => x.toLowerCase())); } catch { return new Set(); } };
 // Paths under the home folder are shown as ~/..., as in the grader prompt.
 const shown = (p) => p.replace(/^\/Users\/[\w.-]+|^\/home\/[\w.-]+/, "~");
-const key = {};
+const key = {}, sources = {};
 const tasks = fs.readdirSync(path.join(root, "tasks")).filter((d) => fs.existsSync(path.join(root, "tasks", d, "task.json")));
 for (const t of tasks) {
   const T = path.join(root, "tasks", t);
   const task = JSON.parse(read(path.join(T, "task.json")));
   const subs = [];
-  for (const m of models) for (const n of trialsOf(m, t)) {
+  for (const alts of arms) for (const n of [...new Set(alts.flatMap((a) => trialsOf(a, t)))].sort((a, b) => a - b)) {
+    const m = alts.find((a) => fs.existsSync(path.join(root, "runs", a, t, `t${n}`, "result.json")));
+    if (!m) continue;
     const d = path.join(root, "runs", m, t, `t${n}`);
-    if (!fs.existsSync(path.join(d, "result.json"))) continue;
+    const label = alts[alts.length - 1];
+    (sources[t] ??= {})[`${label}/t${n}`] = `${m}/t${n}`;
     // Rechecked results where they apply, as in score.mjs.
-    subs.push({ who: `${m}/t${n}`, d, r: applyRecheck(root, m, t, n, JSON.parse(read(path.join(d, "result.json"))), d) });
+    subs.push({ who: `${label}/t${n}`, d, r: applyRecheck(root, m, t, n, JSON.parse(read(path.join(d, "result.json"))), d) });
   }
   subs.sort((a, b) => crypto.createHash("sha256").update(`${round}:${t}:${a.who}`).digest("hex").localeCompare(crypto.createHash("sha256").update(`${round}:${t}:${b.who}`).digest("hex")));
   // A..Z, then AA, AB, ...: a unique letter code for any number of submissions.
@@ -91,3 +103,4 @@ for (const t of tasks) {
 }
 fs.mkdirSync(path.join(root, "private"), { recursive: true });
 fs.writeFileSync(path.join(root, "private", `${round}-key.json`), JSON.stringify(key, null, 1));
+fs.writeFileSync(path.join(root, "private", `${round}-sources.json`), JSON.stringify(sources, null, 1));

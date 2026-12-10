@@ -12,6 +12,10 @@ Nothing.
 
 ## Done
 
+- 2026-12-10: combined arms (`"a|b"`) in `packets.mjs` and `verdict.mjs`:
+  per task and trial, `a`'s run where there is one and `b`'s otherwise, so a
+  partial re-run gets a verdict from the scripts
+  ([#22](https://github.com/bydradev/agent-eval-harness/issues/22)).
 - 2026-12-10: a guide for AI agents that set up and run a suite
   (`docs/agent-guide.md`), with a prompt a person can give their agent in
   the README, the catalogue command, and `AGENTS.md` pointing to it

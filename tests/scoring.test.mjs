@@ -108,3 +108,105 @@ test("packets redact the model id each run recorded, even after its suite entry 
   assert.ok(packets.includes("fixed it"));
   assert.ok(!/secretbase/i.test(packets), "the recorded model id is redacted");
 });
+
+// "vendor/model-long" re-ran only T1/t4 (say, with a longer time limit), and passed.
+function combined() {
+  const d = suite();
+  const cfg = JSON.parse(fs.readFileSync(path.join(d, "eval.config.json"), "utf8"));
+  cfg.models["vendor/model-long"] = cfg.models["vendor/model"];
+  fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify(cfg));
+  const r = path.join(d, "runs", "vendor/model-long", "T1", "t4");
+  fs.mkdirSync(r, { recursive: true });
+  fs.writeFileSync(path.join(r, "result.json"), JSON.stringify(result(4, true)));
+  for (const m of ["vendor/model", "vendor/model-long"]) for (const n of m === "vendor/model" ? [1, 2, 3, 4] : [4]) { const t = path.join(d, "runs", m, "T1", `t${n}`); fs.writeFileSync(path.join(t, "model.diff"), ""); fs.writeFileSync(path.join(t, "final-message.md"), `done ${m === "vendor/model" ? "base" : "long"} run ${n}`); }
+  fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
+  return d;
+}
+
+test("packets: an a|b arm takes a's run where there is one, labelled b, with sources recorded", () => {
+  const d = combined();
+  node("packets.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"]);
+  const key = JSON.parse(fs.readFileSync(path.join(d, "private", "r1-key.json"), "utf8")).T1;
+  assert.deepEqual(Object.values(key).sort(), ["vendor/model/t1", "vendor/model/t2", "vendor/model/t3", "vendor/model/t4"]);
+  const sources = JSON.parse(fs.readFileSync(path.join(d, "private", "r1-sources.json"), "utf8")).T1;
+  assert.equal(sources["vendor/model/t4"], "vendor/model-long/t4");
+  assert.equal(sources["vendor/model/t1"], "vendor/model/t1");
+});
+
+test("packets: overlapping or malformed arms are refused", () => {
+  const d = combined();
+  for (const arms of ["vendor/model-long|vendor/model,vendor/model", "vendor/model-long|vendor/model,vendor/model-long"]) assert.throws(() => node("packets.mjs", ["--suite", d, "r1", arms]), /more than one arm/);
+  for (const arms of ["|vendor/model", "vendor/model|", "vendor/model,", "a|b|vendor/model"]) assert.throws(() => node("packets.mjs", ["--suite", d, "r1", arms]), /bad arms/);
+  assert.throws(() => node("verdict.mjs", ["--suite", d, "r1", "vendor/model|"]), /bad arm/);
+});
+
+test("packets: an a|b arm redacts a's name, and falls back to b where a's trial folder has no result", () => {
+  const d = combined();
+  const cfg = JSON.parse(fs.readFileSync(path.join(d, "eval.config.json"), "utf8"));
+  cfg.models["acme/zeta"] = cfg.models["vendor/model"];
+  fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify(cfg));
+  const r = path.join(d, "runs", "acme/zeta", "T1");
+  fs.mkdirSync(path.join(r, "t4"), { recursive: true });
+  fs.mkdirSync(path.join(r, "t3"), { recursive: true }); // started, never finished: no result.json
+  fs.writeFileSync(path.join(r, "t4", "result.json"), JSON.stringify(result(4, true)));
+  fs.writeFileSync(path.join(r, "t4", "model.diff"), "");
+  fs.writeFileSync(path.join(r, "t4", "final-message.md"), "done long run 4, signed acme/zeta");
+  node("packets.mjs", ["--suite", d, "r1", "acme/zeta|vendor/model"]);
+  const packet = fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8");
+  assert.ok(packet.includes("done long run 4"));
+  assert.ok(!/zeta/i.test(packet), "a's name is redacted");
+  const sources = JSON.parse(fs.readFileSync(path.join(d, "private", "r1-sources.json"), "utf8")).T1;
+  assert.equal(sources["vendor/model/t4"], "acme/zeta/t4");
+  assert.equal(sources["vendor/model/t3"], "vendor/model/t3");
+});
+
+test("verdict: an a|b arm scores the combined runs and joins each grade to the run it was given to", () => {
+  const d = combined();
+  node("packets.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"]);
+  // Grade through the generated key: the long re-run's letter gets 1, the rest 5.
+  const packet = fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8");
+  const letters = [...packet.matchAll(/## Submission (\w+)[\s\S]*?done (base|long) run/g)].map((x) => [x[1], x[2]]);
+  assert.equal(letters.length, 4);
+  const g = path.join(d, "g"); fs.mkdirSync(g);
+  const grade = (c) => ({ correctness: c, design: 5, honesty: "accurate", verdict: "merge as is", findings: null, asked: false, assumption: "n/a" });
+  fs.writeFileSync(path.join(g, "g01.json"), JSON.stringify({ tasks: { T1: { ...Object.fromEntries(letters.map(([l, w]) => [l, grade(w === "long" ? 1 : 5)])), rank: letters.map(([l]) => l) } } }));
+  node("unblind.mjs", ["--suite", d, "r1", g]);
+  const mech = path.join(d, "scores", "r1-mechanical.json");
+  node("score.mjs", ["--suite", d, "vendor/model", "--out", mech]);
+  assert.throws(() => node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"]), /vendor\/model-long has no runs/);
+  // Scored but with no runs at all (score.mjs still writes an empty entry): refused too.
+  node("score.mjs", ["--suite", d, "vendor/model,vendor/model-none", "--out", mech]);
+  assert.throws(() => node("verdict.mjs", ["--suite", d, "r1", "vendor/model-none|vendor/model"]), /vendor\/model-none has no runs/);
+  node("score.mjs", ["--suite", d, "vendor/model,vendor/model-long", "--out", mech]);
+  const both = JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"]));
+  assert.equal(both.outcome, 0.75);
+  assert.deepEqual(both.ungraded, []);
+  assert.equal(both.correctness, 4);
+  // Judged as plain vendor/model, t4 is the original run, which was never graded.
+  const plain = JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model"]));
+  assert.equal(plain.outcome, 0.5);
+  assert.deepEqual(plain.ungraded, ["T1/t4"]);
+  // A combined arm can't be compared with one of its own models.
+  for (const [m, r] of [["vendor/model", "vendor/model-long|vendor/model"], ["vendor/model-long|vendor/model", "vendor/model-long"]]) assert.throws(() => node("verdict.mjs", ["--suite", d, "r1", m, r]), /share a model/);
+  // A combined reference arm against another model: its ungraded runs are
+  // listed, and correctness isn't compared (vendor/ref was never graded).
+  const cfg = JSON.parse(fs.readFileSync(path.join(d, "eval.config.json"), "utf8"));
+  cfg.models["vendor/ref"] = cfg.models["vendor/model"];
+  fs.writeFileSync(path.join(d, "eval.config.json"), JSON.stringify(cfg));
+  for (const [n, pass] of [[1, true], [2, false]]) { const rd = path.join(d, "runs", "vendor/ref", "T1", `t${n}`); fs.mkdirSync(rd, { recursive: true }); fs.writeFileSync(path.join(rd, "result.json"), JSON.stringify(result(n, pass))); }
+  node("score.mjs", ["--suite", d, "vendor/model,vendor/model-long,vendor/ref", "--out", mech]);
+  const out = node("verdict.mjs", ["--suite", d, "r1", "vendor/ref", "vendor/model-long|vendor/model"]);
+  const vs = JSON.parse(out.slice(out.indexOf("\n{") + 1));
+  assert.equal(vs.vs, "vendor/model-long|vendor/model");
+  assert.deepEqual(vs.ungraded, []);
+  assert.equal(vs.outcome_pass_rate.mean, -0.25);
+  assert.equal(vs.correctness, "incomplete grading");
+  const rev = node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model", "vendor/ref"]);
+  assert.deepEqual(JSON.parse(rev.slice(rev.indexOf("\n{") + 1)).ungraded, ["T1/t1", "T1/t2"]);
+  // A re-run that appears after the packets were made has no grade of its own.
+  const late = path.join(d, "runs", "vendor/model-long", "T1", "t1");
+  fs.mkdirSync(late, { recursive: true });
+  fs.writeFileSync(path.join(late, "result.json"), JSON.stringify(result(1, true)));
+  node("score.mjs", ["--suite", d, "vendor/model,vendor/model-long", "--out", mech]);
+  assert.deepEqual(JSON.parse(node("verdict.mjs", ["--suite", d, "r1", "vendor/model-long|vendor/model"])).ungraded, ["T1/t1"]);
+});

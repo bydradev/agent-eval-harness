@@ -1,7 +1,8 @@
 # Grading protocol
 
-Blind grading covers every trial of every model in the round. Each task
-packet (`node scoring/packets.mjs --suite <dir> <round> <models>`) holds the submissions
+Blind grading covers every trial of every arm in the round (an arm is a
+model, or a combined arm `"a|b"`, below, which packs one run per trial). Each task
+packet (`node scoring/packets.mjs --suite <dir> <round> <arms>`) holds the submissions
 under shuffled letters, with the prompt, the answer key or the reference
 diff, and each submission's check results, final message and diff (capped at
 20k characters). Packets show no time, step count or timeout banner, since
@@ -39,8 +40,14 @@ Plus a rank of all submissions per task, best first.
 
 ## Daily-driver verdict
 
-Computed by `node scoring/verdict.mjs --suite <dir> <round> <model> [reference-model]` from the mechanical
-scores and the grades, on standard tasks (hard tasks, the suite's `task_tiers`, are reported alone):
+Computed by `node scoring/verdict.mjs --suite <dir> <round> <arm> [reference-arm]` from the mechanical
+scores and the grades, on standard tasks (hard tasks, the suite's `task_tiers`, are reported alone).
+A combined arm `"a|b"` takes `a`'s run for each task and trial where there is one and `b`'s
+otherwise (a run exists when its trial folder has a `result.json`), both in the packets and
+in the verdict; it is graded under `b`'s name, and `private/<round>-sources.json` records
+which folder each run came from. A grade counts only for the run it was given to, so the
+packets must be made with the same arms, and no model may be in two arms, so a combined arm can't be packed or compared with `a` or `b` alone. The
+reference comparison prints correctness only when both arms are fully graded.
 
 | Verdict | All of |
 |---|---|
