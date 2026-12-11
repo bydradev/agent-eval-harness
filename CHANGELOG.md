@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/bydradev/agent-eval-harness/compare/v0.2.0...v0.3.0) (2026-12-11)
+
+
+### Features
+
+* combine two run folders into one arm in packets and verdict ([#23](https://github.com/bydradev/agent-eval-harness/issues/23)) ([15146f4](https://github.com/bydradev/agent-eval-harness/commit/15146f4c1e9e4a76b25a96b7aa94bb27bca91652)), closes [#22](https://github.com/bydradev/agent-eval-harness/issues/22)
+
+
+### Bug Fixes
+
+* redact model names written without their provider prefix ([#27](https://github.com/bydradev/agent-eval-harness/issues/27)) ([001a6ae](https://github.com/bydradev/agent-eval-harness/commit/001a6ae61cfd121a260ecfc8fc99ffd5ddbf7564))
+
 ## [0.2.0](https://github.com/bydradev/agent-eval-harness/compare/v0.1.0...v0.2.0) (2026-12-09)
 
 
