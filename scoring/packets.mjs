@@ -50,10 +50,33 @@ const blindNames = [...new Set([...models, ...modelIds])];
 const catalogueNames = (() => { try { const j = JSON.parse(fs.readFileSync(path.join(root, "cache", "models-catalogue.json"), "utf8")); const out = []; const walk = (o) => { if (o && typeof o === "object") { if (typeof o.id === "string" && modelIds.includes(o.id) && typeof o.name === "string") out.push(o.name); for (const v of Object.values(o)) walk(v); } }; walk(j); return out; } catch { return []; } })();
 const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const families = [...new Set(blindNames.map((m) => m.split("-")[0]))].filter((w) => w.length >= 3);
-const MODEL_RE = new RegExp([
-  ...[...new Set([...blindNames, ...catalogueNames])].sort((a, b) => b.length - a.length).map((w) => esc(w).replace(/[- ]/g, "[\\s_-]*")),
-  ...families.map((f) => `${esc(f)}(?:[\\s_-]*(?:[a-z]?\\d+(?:\\.\\d+)*[a-z]?|flash|pro|mini|max|turbo|lite|chat|reasoner|coder|instruct|preview|thinking))*`),
-].join("|"), "gi");
+// Separators within a name: spaces, tabs, "_" and "-", never a line break, so
+// a name at the end of a line doesn't take the "2." that starts the next one.
+const SUFFIX = "[ \\t_-]*(?:[a-z]?\\d+(?:\\.\\d+)*[a-z]?|flash|pro|mini|max|turbo|lite|chat|reasoner|coder|instruct|preview|thinking)";
+// Version or size words after a name ("-pro", "-instruct"), each a whole
+// word, so a variant isn't left showing after "[model]".
+const TAIL = `(?:${SUFFIX}(?![a-z0-9]))*`;
+const flex = (w) => esc(w).replace(/[- ]/g, "[ \\t_-]*");
+const START = "(?<![a-z0-9_])"; // not inside a longer word ("pm2.5", "foo1")
+// Names without their provider prefix ("vendor/zeta-60m" is also written
+// "zeta-60m"), from the start of a word:
+// - the bare id, if it has a hyphen or digit;
+// - its family ("zeta" of "zeta-60m", "qwen3" of "qwen3-coder"): with a digit
+//   it is redacted on its own; without one it may be an ordinary word, so only
+//   with a version or size word after it ("zeta 2"; "the model provides"
+//   stays);
+// - a two-character id or family ("o1", "o3") only as a whole word.
+const bareOf = [...new Set(blindNames.filter((m) => m.includes("/")).map((m) => m.split("/").at(-1)))];
+const bareIds = bareOf.filter((w) => w.length >= 2 && /[-\d]/.test(w));
+const bareFamilies = [...new Set(bareOf.map((m) => m.split("-")[0]))].filter((w) => w.length >= 2 && !families.includes(w) && !bareIds.includes(w));
+const END = (w) => (w.length <= 2 ? "(?![a-z0-9_])" : ""); // the same word characters as START
+const NAME_PARTS = [
+  ...[...new Set([...blindNames, ...catalogueNames])].sort((a, b) => b.length - a.length).map((w) => `${flex(w)}${TAIL}`),
+  ...families.map((f) => `${esc(f)}(?:${SUFFIX})*`),
+  ...bareIds.sort((a, b) => b.length - a.length).map((w) => `${START}${flex(w)}${TAIL}${END(w)}`),
+  ...bareFamilies.map((f) => (/\d/.test(f) ? `${START}${esc(f)}${TAIL}${END(f)}` : `${START}${esc(f)}(?:${SUFFIX}(?![a-z0-9]))+`)),
+];
+const MODEL_RE = new RegExp(NAME_PARTS.join("|"), "gi");
 const paths = (s) => s.replace(/\/private\/tmp\/[0-9a-f]{10}\//g, "<workdir>/").replace(/\/(private\/)?tmp\/[0-9a-f]{10}\b/g, "<workdir>")
   .replace(/[\w./~-]*\/runs(-v1)?\/[\w.+-]+\/[\w-]+\/t\d/g, "<run>").replace(/\/Users\/[\w.-]+/g, "~");
 // Messages and check output: every match. Diffs: only lines the model added,
@@ -61,7 +84,20 @@ const paths = (s) => s.replace(/\/private\/tmp\/[0-9a-f]{10}\//g, "<workdir>/").
 // workflows may name a model).
 const blind = (s) => paths(s).replace(MODEL_RE, "[model]");
 const blindDiff = (d, repoNames) => d.split("\n").map((l) => (l.startsWith("+") && !l.startsWith("+++") ? paths(l).replace(MODEL_RE, (m) => (repoNames.has(m.toLowerCase()) ? m : "[model]")) : paths(l))).join("\n");
-const repoNamesFor = (repo, base) => { try { return new Set(execFileSync("git", ["-C", path.join(C.reposDir, repo), "grep", "-ohiE", MODEL_RE.source.replace(/\(\?:/g, "("), base], { encoding: "utf8", maxBuffer: 1 << 26 }).split("\n").filter(Boolean).map((x) => x.toLowerCase())); } catch { return new Set(); } };
+// The names the repository already contains, as MODEL_RE itself matches them
+// (same boundaries, same alternative): git grep only finds candidate lines,
+// with a looser POSIX version of the pattern (no (?:...), lookarounds, \d or
+// \t), and MODEL_RE is run on each of those lines. No match makes git grep exit 1.
+const toPosix = (src) => src.replace(/\(\?<?[!=][^)]*\)/g, "").replace(/\(\?:/g, "(").replace(/\\d/g, "[0-9]").replace(/\\t/g, "\t");
+// -I: a binary file's "Binary file <path> matches" line would turn its path
+// into a repository name. Any failure but "no match" is reported, since it
+// leaves the set empty and every repository name is then redacted too.
+const repoNamesFor = (repo, base) => {
+  let lines = "";
+  try { lines = execFileSync("git", ["-C", path.join(C.reposDir, repo), "grep", "-IhiE", toPosix(NAME_PARTS.join("|")), base], { encoding: "utf8", maxBuffer: 1 << 28 }); } catch (e) { if (e.status !== 1) console.error(`warning: searching ${repo} for model names failed (${e.code || `exit ${e.status}`}); names it contains are redacted too`); }
+  // One line at a time, as blindDiff matches added lines.
+  return new Set(lines.split("\n").flatMap((l) => [...l.matchAll(MODEL_RE)].map((m) => m[0].toLowerCase())));
+};
 // Paths under the home folder are shown as ~/..., as in the grader prompt.
 const shown = (p) => p.replace(/^\/Users\/[\w.-]+|^\/home\/[\w.-]+/, "~");
 const key = {}, sources = {};

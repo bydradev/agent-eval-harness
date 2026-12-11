@@ -109,6 +109,143 @@ test("packets redact the model id each run recorded, even after its suite entry 
   assert.ok(!/secretbase/i.test(packets), "the recorded model id is redacted");
 });
 
+test("packets redact a model's name without its provider prefix, but not the bare family word alone", () => {
+  const d = suite();
+  for (const n of [1, 2, 3, 4]) {
+    const r = path.join(d, "runs", "vendor/model", "T1", `t${n}`);
+    const res = JSON.parse(fs.readFileSync(path.join(r, "result.json"), "utf8"));
+    fs.writeFileSync(path.join(r, "result.json"), JSON.stringify({ ...res, model_id: "acme/zeta-60m" }));
+    fs.writeFileSync(path.join(r, "model.diff"), "+// tuned for Zeta 61m\n");
+    fs.writeFileSync(path.join(r, "final-message.md"), "I am zeta-60m, like Zeta_2 before me. The greek letter zeta stays. The model stays too. The zeta provides.");
+  }
+  fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
+  node("packets.mjs", ["--suite", d, "r1", "vendor/model"]);
+  const packet = fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8");
+  assert.ok(!/zeta-60m|zeta_2|zeta 61m/i.test(packet), "bare names and suffixed families are redacted");
+  assert.ok(packet.includes("The greek letter zeta stays. The model stays too. The zeta provides."), "a bare family word alone, or followed by part of a word, is kept");
+});
+
+test("packets redact a two-character bare id only as a whole word", () => {
+  const d = suite();
+  for (const n of [1, 2, 3, 4]) {
+    const r = path.join(d, "runs", "vendor/model", "T1", `t${n}`);
+    const res = JSON.parse(fs.readFileSync(path.join(r, "result.json"), "utf8"));
+    fs.writeFileSync(path.join(r, "result.json"), JSON.stringify({ ...res, model_id: "acme/o1" }));
+    fs.writeFileSync(path.join(r, "model.diff"), "+const foo1 = 1; // by O1\n");
+    fs.writeFileSync(path.join(r, "final-message.md"), "I used o1. Renamed foo1, o1x and o1_mode.");
+  }
+  fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
+  node("packets.mjs", ["--suite", d, "r1", "vendor/model"]);
+  const packet = fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8");
+  assert.ok(packet.includes("I used [model]. Renamed foo1, o1x and o1_mode."));
+  assert.ok(packet.includes("+const foo1 = 1; // by [model]"));
+});
+
+// One packet for a run recorded as `id`, with `message` as its final message.
+function packetFor(id, message, diff = "") {
+  const d = suite();
+  for (const n of [1, 2, 3, 4]) {
+    const r = path.join(d, "runs", "vendor/model", "T1", `t${n}`);
+    const res = JSON.parse(fs.readFileSync(path.join(r, "result.json"), "utf8"));
+    fs.writeFileSync(path.join(r, "result.json"), JSON.stringify({ ...res, model_id: id }));
+    fs.writeFileSync(path.join(r, "model.diff"), diff);
+    fs.writeFileSync(path.join(r, "final-message.md"), message);
+  }
+  fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
+  node("packets.mjs", ["--suite", d, "r1", "vendor/model"]);
+  return fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8");
+}
+
+test("packets redact variants after a bare id, families with a digit, and short families", () => {
+  assert.ok(packetFor("acme/zeta-60m", "Tried zeta-60m-pro and Zeta 60m instruct.").includes("Tried [model] and [model]."));
+  assert.ok(packetFor("acme/qwen3-coder", "I am Qwen3, a qwen3 model.").includes("I am [model], a [model] model."));
+  assert.ok(packetFor("acme/o3-mini", "I am o3, or o3-high. foo3 stays.").includes("I am [model], or [model]-high. foo3 stays."));
+});
+
+test("a name at the end of a line doesn't take the number that starts the next", () => {
+  assert.ok(packetFor("acme/zeta-60m", "Steps:\n1. zeta-60m\n2. Done").includes("Steps:\n1. [model]\n2. Done"));
+});
+
+test("packets don't redact a bare id inside a longer word", () => {
+  assert.ok(packetFor("acme/m2.5", "m2.5 here; pm2.5 levels and foom2.5 stay.").includes("[model] here; pm2.5 levels and foom2.5 stay."));
+});
+
+test("a binary file's path doesn't count as a name the repository has", () => {
+  const d = suite();
+  const repo = path.join(d, "repos", "r");
+  fs.mkdirSync(repo, { recursive: true });
+  fs.writeFileSync(path.join(repo, "Zeta 61m.bin"), Buffer.from("Zeta 61m\0\x01\x02"));
+  const git = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" });
+  git("init", "-q"); git("add", "."); git("commit", "-qm", "base");
+  const tj = path.join(d, "tasks", "T1", "task.json");
+  fs.writeFileSync(tj, JSON.stringify({ ...JSON.parse(fs.readFileSync(tj, "utf8")), base_commit: git("rev-parse", "HEAD").trim() }));
+  for (const n of [1, 2, 3, 4]) {
+    const r = path.join(d, "runs", "vendor/model", "T1", `t${n}`);
+    const res = JSON.parse(fs.readFileSync(path.join(r, "result.json"), "utf8"));
+    fs.writeFileSync(path.join(r, "result.json"), JSON.stringify({ ...res, model_id: "acme/zeta-60m" }));
+    fs.writeFileSync(path.join(r, "model.diff"), "+// by Zeta 61m\n");
+    fs.writeFileSync(path.join(r, "final-message.md"), "done");
+  }
+  fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
+  node("packets.mjs", ["--suite", d, "r1", "vendor/model"]);
+  assert.ok(fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8").includes("+// by [model]"));
+});
+
+test("a diff keeps a suffixed model name the repository already has, matched as the packet matches it", () => {
+  for (const [repoText, added, kept] of [
+    ["// Zeta 61m support\n", "// Zeta 61m support", true],
+    ["// Zeta 60m pro support\n", "// Zeta 60m pro support", true], // longer than the bare id
+    ["// megazeta 61m support\n", "// by Zeta 61m", false], // only inside another word
+    ["1. Zeta 61m\n2. Zeta 62m\n", "1. Zeta 61m", true], // a list: one line at a time
+  ]) {
+    const d = suite();
+    const repo = path.join(d, "repos", "r");
+    fs.mkdirSync(repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, "a.js"), repoText);
+    const git = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" });
+    git("init", "-q"); git("add", "."); git("commit", "-qm", "base");
+    const tj = path.join(d, "tasks", "T1", "task.json");
+    fs.writeFileSync(tj, JSON.stringify({ ...JSON.parse(fs.readFileSync(tj, "utf8")), base_commit: git("rev-parse", "HEAD").trim() }));
+    for (const n of [1, 2, 3, 4]) {
+      const r = path.join(d, "runs", "vendor/model", "T1", `t${n}`);
+      const res = JSON.parse(fs.readFileSync(path.join(r, "result.json"), "utf8"));
+      fs.writeFileSync(path.join(r, "result.json"), JSON.stringify({ ...res, model_id: "acme/zeta-60m" }));
+      fs.writeFileSync(path.join(r, "model.diff"), `+${added}\n+// built by zeta-60m\n`);
+      fs.writeFileSync(path.join(r, "final-message.md"), "done");
+    }
+    fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
+    node("packets.mjs", ["--suite", d, "r1", "vendor/model"]);
+    const packet = fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8");
+    assert.equal(packet.includes(`+${added}`), kept, repoText);
+    assert.ok(packet.includes("+// built by [model]"));
+  }
+});
+
+test("a diff keeps a two-character id the repository already has as a word, not one it only has inside another word", () => {
+  for (const [repoText, kept] of [["const foo1 = 2;\n", false], ["const o1_flag = 1;\n", false], ["// works with o1 too\n", true]]) {
+    const d = suite();
+    const repo = path.join(d, "repos", "r");
+    fs.mkdirSync(repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, "a.js"), repoText);
+    const git = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" });
+    git("init", "-q"); git("add", "."); git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD").trim();
+    const tj = path.join(d, "tasks", "T1", "task.json");
+    fs.writeFileSync(tj, JSON.stringify({ ...JSON.parse(fs.readFileSync(tj, "utf8")), base_commit: base }));
+    for (const n of [1, 2, 3, 4]) {
+      const r = path.join(d, "runs", "vendor/model", "T1", `t${n}`);
+      const res = JSON.parse(fs.readFileSync(path.join(r, "result.json"), "utf8"));
+      fs.writeFileSync(path.join(r, "result.json"), JSON.stringify({ ...res, model_id: "acme/o1" }));
+      fs.writeFileSync(path.join(r, "model.diff"), "+// tested on O1\n");
+      fs.writeFileSync(path.join(r, "final-message.md"), "done");
+    }
+    fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
+    node("packets.mjs", ["--suite", d, "r1", "vendor/model"]);
+    const packet = fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8");
+    assert.equal(packet.includes("+// tested on O1"), kept, repoText);
+  }
+});
+
 // "vendor/model-long" re-ran only T1/t4 (say, with a longer time limit), and passed.
 function combined() {
   const d = suite();
