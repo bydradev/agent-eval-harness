@@ -172,3 +172,6 @@ verdict is kept and shown as unverified.
   it, and nothing in a scan needs it.
 - Report a vulnerability you have not traced in the code, or invent a file,
   line or behaviour you did not read.
+- Name a security problem outside the change: report only what the pull
+  request introduces or exposes, and leave anything else to
+  `github-issue-file` §1's private route.
