@@ -7,7 +7,8 @@ name: pr-issue-link
 # resolved) nor a "No issue:" line giving the reason, which is how a pull
 # request says the operator's request skipped the issue (the Work tracking
 # block in AGENTS.md). HTML comments, such as a pull request template's
-# hints, and fenced code do not count. Pull requests by Dependabot and by Release Please
+# hints, and fenced code do not count, and an unclosed comment hides the rest
+# of the body. Pull requests by Dependabot and by Release Please
 # are exempt. No model, no checkout and no write: the body is read from the
 # API, and an edit to it runs the check again. It runs only when
 # KIT_ISSUE_LINK_CHECK, a repository variable or a line of
@@ -234,24 +235,227 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          # HTML comments go first (in the API's jq, so no other tool is
-          # needed), so a template's hint that shows the syntax is not taken
-          # for the real thing; then fenced code, where GitHub links nothing.
-          body=$(gh api "repos/$REPO/pulls/$PR" --jq '(.body // "") | gsub("\r"; "") | gsub("<!--[\\s\\S]*?-->"; "")')
+          # One pass over the body: a comment hides its text (an unclosed
+          # one to the end, as it renders), and fenced code, where GitHub
+          # links nothing, is dropped without opening a comment.
+          body=$(gh api "repos/$REPO/pulls/$PR" --jq '(.body // "") | gsub("\r"; "")')
           text=$(awk '
-            {
-              l = $0
-              sub(/^ ? ? ?/, "", l)
-              c = substr(l, 1, 1)
+            function coderun(s, start,    n, ticks, from, k, m, r) {
               n = 0
-              if (c == "`" || c == "~") while (substr(l, n + 1, 1) == c) n++
-              rest = substr(l, n + 1)
-              if (fence) {
-                if (c == fc && n >= fl && rest ~ /^[ \t]*$/) fence = 0
-                next
+              while (substr(s, start + n, 1) == "`") n++
+              ticks = substr(s, start, n)
+              from = start + n
+              while (from <= length(s)) {
+                k = index(substr(s, from), ticks)
+                if (!k) return 0
+                m = from + k - 1
+                r = 0
+                while (substr(s, m + r, 1) == "`") r++
+                if (r == n) return m + n
+                from = m + r
               }
-              if (n >= 3 && !(c == "`" && index(rest, "`"))) { fence = 1; fc = c; fl = n; next }
-              print
+              return 0
+            }
+            # A code span stays in its paragraph: a blank line or a line that
+            # starts a block ends it.
+            function inblock(l) {
+              sub(/^ ? ? ?/, "", l)
+              if (l ~ /^[ \t]*$/) return 0
+              if (l ~ /^#{1,6}([ \t]|$)/ || l ~ /^>/) return 0
+              if (htmlstart(l)) return 0
+              if (l ~ /^(`{3,}|~{3,})/) return 0
+              if (l ~ /^([-*+]|[0-9]+[.)])[ \t]/) return 0
+              if (l ~ /^([-*_] ?){3,}$/) return 0
+              return 1
+            }
+            # A line that starts an HTML block, case-insensitively.
+            function htmlstart(l) {
+              l = tolower(l)
+              return l ~ /^<(!--|\?|!|(script|pre|style|textarea)([ \t>]|$)|\/?((address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)([ \t>]|\/|$)))/
+            }
+            # The next k for which tok starts at an unescaped character: a
+            # backslash before it makes it text, an even run does not.
+            function unescaped(s, tok,    from, k, b) {
+              from = 1
+              while (1) {
+                k = index(substr(s, from), tok)
+                if (!k) return 0
+                k = from + k - 1
+                b = 0
+                while (k - b - 1 >= 1 && substr(s, k - b - 1, 1) == "\\") b++
+                if (b % 2 == 0) return k
+                from = k + 1
+              }
+            }
+            { lines[NR] = $0 }
+            END {
+              for (i = 1; i <= NR; i++) {
+                $0 = lines[i]
+                if (fence) {
+                  l = $0
+                  sub(/^ ? ? ?/, "", l)
+                  c = substr(l, 1, 1)
+                  n = 0
+                  if (c == "`" || c == "~") while (substr(l, n + 1, 1) == c) n++
+                  if (c == fc && n >= fl && substr(l, n + 1) ~ /^[ \t]*$/) fence = 0
+                  continue
+                }
+                if (!incomment) {
+                  # A fence opens only at the start of a line, and its info
+                  # string is code: comments in it do not count.
+                  l = $0
+                  sub(/^ ? ? ?/, "", l)
+                  c = substr(l, 1, 1)
+                  n = 0
+                  if (c == "`" || c == "~") while (substr(l, n + 1, 1) == c) n++
+                  if (n >= 3 && !(c == "`" && index(substr(l, n + 1), "`"))) { fence = 1; fc = c; fl = n; continue }
+                }
+                if (htmlblock == 1 && htmltag == "" && $0 ~ /^[ \t]*$/) htmlblock = 0
+                if (htmlblock == 1 && htmltag != "" && index(tolower($0), "</" htmltag)) htmlblock = 0
+                if (!htmlblock && !incomment) {
+                  l = $0
+                  sub(/^ ? ? ?/, "", l)
+                  if (htmlstart(l)) {
+                    htmlblock = (substr(l, 1, 4) == "<!--") ? 2 : 1
+                    htmltag = ""
+                    if (htmlblock == 1 && tolower(l) ~ /^<(script|pre|style|textarea)([ \t>]|$)/) {
+                      htmltag = tolower(substr(l, 2))
+                      sub(/[ \t>].*$/, "", htmltag)
+                    }
+                    if (htmlblock == 1 && htmltag != "" && index(tolower(l), "</" htmltag)) htmlblock = 0
+                  }
+                }
+                out = carry
+                carry = ""
+                rest = $0
+                while (rest != "") {
+                  if (incomment) {
+                    p = index(rest, "-->")
+                    if (!p) { rest = ""; break }
+                    rest = substr(rest, p + 3)
+                    incomment = 0
+                    if (htmlblock == 2) htmlblock = 0
+                  } else {
+                    p = htmlblock ? index(rest, "<!--") : unescaped(rest, "<!--")
+                    q = htmlblock ? 0 : unescaped(rest, "`")
+                    if (p && (!q || p < q)) {
+                      # A quoted attribute of a complete tag may hold "<!--".
+                      lt = 0
+                      x = p - 1
+                      while (x >= 1) {
+                        c2 = substr(rest, x, 1)
+                        if (c2 == ">") break
+                        if (c2 == "<") { lt = x; break }
+                        x--
+                      }
+                      if (lt) {
+                        # Is the opener inside a quoted attribute value?
+                        inq = 0
+                        for (x = lt + 1; x < p; x++) {
+                          c2 = substr(rest, x, 1)
+                          if (inq) { if (c2 == inq) inq = 0 }
+                          else if (c2 == "\"" || c2 == "\047") {
+                            y = x - 1
+                            while (y > lt && (substr(rest, y, 1) == " " || substr(rest, y, 1) == "\t")) y--
+                            if (substr(rest, y, 1) == "=") inq = c2
+                          }
+                        }
+                        gt = index(substr(rest, p), ">")
+                        if (inq && gt && substr(rest, lt + 1, 1) ~ /[A-Za-z]/) {
+                          out = out substr(rest, 1, p + gt - 1)
+                          rest = substr(rest, p + gt)
+                          continue
+                        }
+                      }
+                      # A quoted title of a Markdown link may hold "<!--".
+                      # Raw HTML has no Markdown links.
+                      lp = 0
+                      if (!htmlblock) {
+                        x = p - 2
+                        while (x >= 1) {
+                          if (substr(rest, x, 2) == "](") { lp = x + 1; break }
+                          if (substr(rest, x, 1) == ")") break
+                          x--
+                        }
+                      }
+                      if (lp) {
+                        # The destination, then the title delimiter.
+                        x = lp + 1
+                        depth = 0
+                        while (x <= length(rest)) {
+                          c2 = substr(rest, x, 1)
+                          if (c2 == " " || c2 == "\t") break
+                          if (c2 == "(") depth++
+                          else if (c2 == ")") { if (!depth) break; depth-- }
+                          x++
+                        }
+                        while (x <= length(rest) && (substr(rest, x, 1) == " " || substr(rest, x, 1) == "\t")) x++
+                        dlm = substr(rest, x, 1)
+                        if (dlm == "\"" || dlm == "\047" || dlm == "(") {
+                          closer = (dlm == "(") ? ")" : dlm
+                          y = index(substr(rest, x + 1), closer)
+                          if (y) {
+                            y = x + y
+                            if (p > x && p < y) {
+                              out = out substr(rest, 1, y)
+                              rest = substr(rest, y + 1)
+                              continue
+                            }
+                          }
+                        }
+                      }
+                    }
+                    if (q && (!p || q < p)) {
+                      e = coderun(rest, q)
+                      if (!e) {
+                        # A code span may cross line endings, not a blank line.
+                        ticks = substr(rest, q)
+                        n = 0
+                        while (substr(ticks, n + 1, 1) == "`") n++
+                        ticks = substr(ticks, 1, n)
+                        found = 0
+                        for (j = i + 1; j <= NR && inblock(lines[j]); j++) {
+                          from = 1
+                          while (from <= length(lines[j])) {
+                            k = index(substr(lines[j], from), ticks)
+                            if (!k) break
+                            m = from + k - 1
+                            r = 0
+                            while (substr(lines[j], m + r, 1) == "`") r++
+                            if (r == n) { found = 1; break }
+                            from = m + r
+                          }
+                          if (found) {
+                            span = substr(rest, q)
+                            for (k2 = i + 1; k2 < j; k2++) span = span "\n" lines[k2]
+                            out = out substr(rest, 1, q - 1) span "\n" substr(lines[j], 1, m + n - 1)
+                            i = j
+                            rest = substr(lines[j], m + n)
+                            break
+                          }
+                        }
+                        if (!found) {
+                          # No closer: the run is literal text.
+                          out = out substr(rest, 1, q + n - 1)
+                          rest = substr(rest, q + n)
+                          continue
+                        }
+                        continue
+                      }
+                      out = out substr(rest, 1, e - 1)
+                      rest = substr(rest, e)
+                      continue
+                    }
+                    if (!p) { out = out rest; break }
+                    out = out substr(rest, 1, p - 1)
+                    rest = substr(rest, p + 4)
+                    incomment = 1
+                  }
+                }
+                if (incomment) carry = out
+                else print out
+              }
+              if (carry != "") print carry
             }
           ' <<< "$body")
           name='[A-Za-z0-9_.-]+'

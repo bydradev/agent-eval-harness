@@ -171,11 +171,17 @@ const inlineFields = (c) => ({
 // Text longer than LIMIT is served in pages of LIMIT characters, each
 // headed by its number and the count, so nothing is silently dropped;
 // listings page by item count instead and are built under LIMIT.
+// The page count of a text and the page a call for page is served, as
+// text() pages it.
+function paging(value, page) {
+  const s = typeof value === "string" ? value : JSON.stringify(value, null, 1);
+  const pages = Math.max(1, Math.ceil(s.length / LIMIT));
+  return { s, pages, p: Number.isInteger(page) && page > 0 ? Math.min(page, pages) : 1 };
+}
 function text(value, page) {
-  let s = typeof value === "string" ? value : JSON.stringify(value, null, 1);
+  const { pages, p } = paging(value, page);
+  let { s } = paging(value, page);
   if (s.length > LIMIT) {
-    const pages = Math.ceil(s.length / LIMIT);
-    const p = Number.isInteger(page) && page > 0 ? Math.min(page, pages) : 1;
     const next = p < pages ? `pass page: ${p + 1} for the next` : "the last";
     s =
       `[page ${p} of ${pages}, ${LIMIT} characters each; ${next}]\n` +
@@ -195,11 +201,33 @@ function fail(message) {
 // refusal in a new CLI process, which starts a new server.
 // closed, once set, means a text held a private repository name.
 const runState = { report: false, inline: 0, issues: 0, comment: false };
-if (env.STATE_FILE && fs.existsSync(env.STATE_FILE))
-  Object.assign(runState, JSON.parse(fs.readFileSync(env.STATE_FILE, "utf8")));
+// Replaced whole: a reader sees the old state or the new one, never a write
+// cut short by a kill.
+function writeState() {
+  if (!env.STATE_FILE) return;
+  const temp = `${env.STATE_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(runState) + "\n");
+  fs.renameSync(temp, env.STATE_FILE);
+}
+if (env.STATE_FILE && fs.existsSync(env.STATE_FILE)) {
+  try {
+    const saved = JSON.parse(fs.readFileSync(env.STATE_FILE, "utf8"));
+    if (!saved || typeof saved !== "object" || Array.isArray(saved))
+      throw new Error("not an object");
+    Object.assign(runState, saved);
+  } catch {
+    // A cut or empty file is the safe case: nothing is taken as posted, and
+    // what the run writes is withheld.
+    runState.closed = true;
+    process.stderr.write(
+      `agent-kit: the run state file ${env.STATE_FILE} could not be read; the run is treated as closed\n`,
+    );
+    writeState();
+  }
+}
 function record(change) {
   Object.assign(runState, change);
-  if (env.STATE_FILE) fs.writeFileSync(env.STATE_FILE, JSON.stringify(runState) + "\n");
+  writeState();
 }
 
 // The repository's public-content check, for a public repository that ships
@@ -238,9 +266,9 @@ const POSTS_CLOSED =
   "the repository's public-content check found something this run may not post, so nothing was posted, and this run posts nothing more; the operator has to look at the job";
 // Why the texts must not be posted, or null. texts: [[label, text], ...].
 function contentProblem(texts) {
+  if (runState.closed) return POSTS_CLOSED;
   const check = env.PUBLIC_CONTENT_CHECK;
   if (!check) return null;
-  if (runState.closed) return POSTS_CLOSED;
   const cannot = (why) => {
     // To the job log as well, where the operator can find it.
     process.stderr.write(`agent-kit: the public-content check could not run (${why})\n`);
@@ -250,19 +278,22 @@ function contentProblem(texts) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-kit-content-"));
   try {
     const found = [];
-    // Each text as the model wrote it, and again without zero-width
-    // spaces when it holds any, so the model cannot hide an address or a
-    // link behind one. Removing them can also join text into a form the
-    // check lets through (a URL's user information), so the text as
-    // written is always checked too.
-    const versions = texts.flatMap(([label, value]) =>
-      value.includes("\u200b")
-        ? [
+    // Each text as given, and again without zero-width characters (U+200B
+    // to U+200D, U+2060, U+FEFF) when it holds any, so neither the model
+    // nor the server's own word joiners (post_report's neutralising) can
+    // hide an address, a link or a name behind one. Removing them can also
+    // join text into a form the check lets through (a URL's user
+    // information), so the text as given is always checked too.
+    const zeroWidth = new RegExp("[\\u200b-\\u200d\\u2060\\ufeff]", "g");
+    const versions = texts.flatMap(([label, value]) => {
+      const bare = value.replace(zeroWidth, "");
+      return bare === value
+        ? [[label, value]]
+        : [
             [label, value],
-            [label, value.replaceAll("\u200b", "")],
-          ]
-        : [[label, value]],
-    );
+            [label, bare],
+          ];
+    });
     for (const [label, value] of versions) {
       const file = path.join(dir, "text");
       fs.writeFileSync(file, value, { mode: 0o600 });
@@ -449,13 +480,30 @@ function hasCommit(ref) {
     return false;
   }
 }
+// The base commit a report this server posted recorded, from its own
+// Base reviewed line, or null. post_report writes the four reviewed lines
+// as one block directly before the run marker, so that block is read, and
+// no line elsewhere in the body (the model's text, which a server from
+// before that posted unneutralised). A report from before #132 has no
+// such block unless the model wrote its lines last; its server accepted
+// exactly one line starting "Base reviewed:" (lines split on "\n" alone),
+// and only with the base the run diffed against, so that one line is read.
+const SERVER_BLOCK =
+  /\n\nCloses reviewed: [^\n]*\nBase reviewed: [^\s]+ at ([0-9a-f]{40})\nTitle reviewed: [^\n]*\nHead reviewed: [0-9a-f]{40}\n\n<!-- pr-review run [0-9]+\.[0-9]+ -->\n?$/;
+function reportBase(body) {
+  const block = SERVER_BLOCK.exec(body);
+  if (block) return block[1];
+  const lines = body.split("\n").filter((l) => l.startsWith("Base reviewed:"));
+  const one = lines.length === 1 && /^Base reviewed: \S+ at ([0-9a-f]{40})$/.exec(lines[0]);
+  return one ? one[1] : null;
+}
 // A base commit gone from the checkout (the base branch force-pushed, or
 // merged and deleted) is fetched by sha, but only one a report this
 // server posted on this pull request (by github-actions[bot], with
 // post_report's run marker) recorded as its Base reviewed commit; since
-// post_report accepts only the base the run diffed against on that line,
-// that is a commit an earlier run had as its base, not one the model
-// picked. GitHub served a commit no branch
+// post_report writes only the base the run diffed against on that line
+// (and before #132 accepted no other), that is a commit an earlier run
+// had as its base, not one the model picked. GitHub served a commit no branch
 // reaches but a refs/pull/<n>/head ref does when tested on 2026-10-22; one
 // no ref reaches at all may be refused ("not our ref"). The job token
 // goes to git through its environment only, as the workflow's fetches pass
@@ -463,7 +511,6 @@ function hasCommit(ref) {
 function fetchReviewedBase(sha) {
   if (!/^[0-9a-f]{40}$/.test(sha))
     return "only a full 40-character sha can be fetched (pass the Base reviewed line's)";
-  const recorded = new RegExp(`^Base reviewed: \\S+ at ${sha}$`, "m");
   const posted = /\n<!-- pr-review run [0-9]+\.[0-9]+ -->\n?$/;
   let found = false;
   for (let page = 1; !found; page++) {
@@ -472,8 +519,8 @@ function fetchReviewedBase(sha) {
       (c) =>
         c.user &&
         c.user.login === "github-actions[bot]" &&
-        recorded.test(c.body || "") &&
-        posted.test(c.body || ""),
+        posted.test(c.body || "") &&
+        reportBase(c.body) === sha,
     );
     if (raw.length < 100) break;
   }
@@ -514,42 +561,77 @@ function fetchReviewedBase(sha) {
   }
   return hasCommit(sha) ? null : "fetching it by sha did not bring it in";
 }
-// The four lines the workflow's report check requires, each exactly one
-// plain line of its own (a bullet or bold form does not count, and the
-// check would fail the run after the report is posted).
-const REPORT_LINES = [
-  [
-    "Closes reviewed",
-    /^Closes reviewed: (none|([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?#[0-9]+(, ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?#[0-9]+)*)$/,
-  ],
-  ["Base reviewed", /^Base reviewed: \S+ at [0-9a-f]{40}$/],
-  ["Title reviewed", /^Title reviewed: [^\n]+$/],
-  ["Head reviewed", /^Head reviewed: [0-9a-f]{40}$/],
-];
-// A reviewed line's text after its name, line by line on "\n" as the
-// workflow's grep reads them (JavaScript's ^ and $ would also break at a
-// line or paragraph separator, which a title can hold).
-const reviewedLine = (body, name) =>
-  body
-    .split("\n")
-    .find((l) => l.startsWith(`${name}: `))
-    .slice(name.length + 2);
-function reportLineProblem(body) {
-  const lines = body.split("\n");
-  for (const [name, re] of REPORT_LINES) {
-    // Every line with the prefix counts, well-formed or not: the workflow
-    // reads them all, so a malformed one beside a valid one fails it.
-    const prefixed = lines.filter((l) => l.startsWith(`${name}:`)).length;
-    const valid = lines.filter((l) => re.test(l)).length;
-    if (prefixed !== 1 || valid !== 1)
-      return `the report must carry exactly one plain "${name}: ..." line of its own, at the start of a line, not a list item and not bold (found ${prefixed} such line(s), ${valid} well-formed); the four lines are "Closes reviewed: none" (or the closed issues), "Base reviewed: <base branch> at <40-hex base_sha>", "Title reviewed: <the title verbatim>" and "Head reviewed: <40-hex head>"`;
-  }
-  return null;
+// The issue numbers a pull request body closes, as the workflow's refs()
+// reads them, so the server and the workflow agree on one list (a test
+// runs one set of cases, ASCII and not, through both): grep -oiE with the
+// pattern below, line by line, then its three seds, then this
+// repository's own name dropped (case-insensitively), sorted and unique.
+// refs() runs grep with LC_ALL=C, so whatever the runner's locale:
+// \b's word characters are ASCII letters, digits and underscore (any
+// other character before the keyword is a boundary), [[:space:]] is the
+// six ASCII spaces (none crosses a line here), and -i folds ASCII letters
+// only. Hence no u flag: with it, i would fold "ſ" to "s" and "K" (the
+// Kelvin sign) to "k".
+const CLOSING_REF =
+  /(?<![A-Za-z0-9_])(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved):?[ \t\v\f\r]+(?:(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?#|https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/)[0-9]+/gi;
+function closingRefs(body) {
+  const found = [];
+  for (const line of String(body ?? "").split("\n"))
+    for (const [m] of line.matchAll(CLOSING_REF)) {
+      // The s flag: sed's "." matches a CR (or any character but the
+      // newline it splits on), JavaScript's does not without it.
+      let ref = m;
+      const url = /^.*https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/([0-9]+)$/is.exec(ref);
+      if (url) ref = `${url[1]}#${url[2]}`;
+      else {
+        const named = /^.*[ \t\v\f\r\n]([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#[0-9]+)$/s.exec(ref);
+        if (named) ref = named[1];
+        else {
+          const bare = /^.*[ \t\v\f\r\n]#([0-9]+)$/s.exec(ref);
+          if (bare) ref = `#${bare[1]}`;
+        }
+      }
+      if (ref.toLowerCase().startsWith(`${repo.toLowerCase()}#`)) ref = ref.slice(repo.length);
+      found.push(ref);
+    }
+  return [...new Set(found)].sort();
 }
+const sameRefs = (a, b) => a.length === b.length && a.every((r, i) => r === b[i]);
+// The four reviewed lines, which post_report writes itself from what the
+// run read: the title and closing references the pr tool last served
+// (kept in the state file), the base branch and commit this run diffed
+// against, and the head it checked out. The model's text is kept as it
+// wrote it, but neutralised so that no reader takes any of it for one of
+// those lines or for the run marker: a "reviewed" after "closes", "base",
+// "title" or "head", or a word ending in one ("database"), and any run of
+// spaces (in any case) gets a word joiner
+// (U+2060, which GitHub does not show) after its "r", unless it has one
+// there already, and the "<" of every "<!--" becomes "&lt;", which
+// GitHub shows as "<", so an unclosed comment cannot swallow what follows
+// it. Both
+// count a word written with zero-width characters between its letters
+// (U+200B to U+200D, U+2060, U+FEFF) as the word, and such characters as
+// spaces. Any other "reviewed" (a "Reviewed:" bullet, "unreviewed", a
+// URL) is left as written. The readers look for "Closes reviewed:" and
+// the other three, and for "<!-- pr-review", as written: the workflow's
+// report check and its three skip steps (grep), fetchReviewedBase, and
+// the pre-#132 report check; none drops a word joiner or decodes a
+// character reference before it matches, and one that drops zero-width
+// spaces (U+200B) first still finds neither. Neither change can make a
+// new match: what is inserted holds no "<" and splits the one word all
+// four lines share, and neutralising text twice changes nothing more.
+const ZW = "[\\u200b-\\u200d\\u2060\\ufeff]*";
+const spread = (word) => [...word].join(ZW);
+const REVIEWED_WORD = new RegExp(
+  `(?<=(?:${["closes", "base", "title", "head"].map(spread).join("|")})[\\s\\u200b-\\u200d\\u2060\\ufeff]*)r(?!\\u2060)(?=${ZW}${spread("eviewed")})`,
+  "gi",
+);
+const COMMENT_OPEN = new RegExp(`<(?=${ZW}${spread("!--")})`, "gi");
+const neutralised = (body) => body.replace(REVIEWED_WORD, "$&\u2060").replace(COMMENT_OPEN, "&lt;");
 // The issue tools read this repository only. A closing reference to
 // another repository's issue is named in the report as not read.
 const NOT_READ =
-  "name it in Closes reviewed, and say in the report that it was not read and its criteria are not checkable";
+  "post_report names it in Closes reviewed; say in the report that it was not read and its criteria are not checkable";
 function repoOption(r) {
   if (r === undefined) return null;
   if (typeof r === "string" && r.toLowerCase() === repo.toLowerCase())
@@ -801,26 +883,57 @@ const issueText = (i) =>
 const reviewTools = {
   pr: {
     description:
-      "The pull request: number, title, body, base (the branch this run diffs against, fixed when it started), base_sha (that branch's commit the diff is against, for the Base reviewed line), head (the commit this run checked out and diffs, for the Head reviewed line), live_head and live_base (the pull request's head and base now; when either differs, or the base moved in a way that changes the pull request's diff (its merge base with the head), or the pull request closed or went back to draft, the run is stale and post_report and inline_comment refuse), draft, author; a long body comes in pages.",
+      "The pull request: number, title, closes (the issues the body closes, in the forms GitHub links, this repository's as #n), base (the branch this run diffs against, fixed when it started), base_sha (that branch's commit the diff is against), head (the commit this run checked out and diffs), live_head and live_base (the pull request's head and base now; when either differs, or the base moved in a way that changes the pull request's diff (its merge base with the head), or the pull request closed or went back to draft, the run is stale and post_report, inline_comment and file_issue refuse), draft, author, state, and last the body; page 1 carries every field but a long body, which comes in pages (unless the closing references alone fill a page, and then every page must be read anyway). post_report refuses until this run was served every page of the current title and body. The server keeps the title and closes it served last: post_report writes them into the report's Title reviewed and Closes reviewed lines, with base, base_sha and head in Base reviewed and Head reviewed.",
     schema: { type: "object", properties: { ...pageProp }, additionalProperties: false },
     run: ({ page }) => {
       const p = getJson(`repos/${repo}/pulls/${pr}`);
-      return text(
-        {
-          number: p.number,
-          title: p.title,
-          body: p.body,
-          base: env.BASE,
-          base_sha: git(["rev-parse", `origin/${env.BASE}`]).trim(),
-          head: env.HEAD_SHA,
-          live_head: p.head.sha,
-          live_base: p.base.ref,
-          draft: p.draft,
-          author: p.user.login,
-          state: p.state,
+      const closes = closingRefs(p.body);
+      // What the report's Title and Closes reviewed lines will say: what
+      // this run read, not what the pull request says when it posts. With
+      // the SHA-256 of the title and of the body (UTF-8, as served) they
+      // came from: the workflow's report check supersedes the run only for
+      // a change it can show, and a title or body with those digests is
+      // no change.
+      const sha256 = (s) => crypto.createHash("sha256").update(s, "utf8").digest("hex");
+      const read = { title: sha256(p.title ?? ""), body: sha256(p.body ?? "") };
+      // The body last, after every short field: page 1 carries the closing
+      // references post_report writes, however long the body is (unless the
+      // references alone fill a page, and then every page must be read anyway).
+      const value = {
+        number: p.number,
+        title: p.title,
+        closes,
+        base: env.BASE,
+        base_sha: git(["rev-parse", `origin/${env.BASE}`]).trim(),
+        head: env.HEAD_SHA,
+        live_head: p.head.sha,
+        live_base: p.base.ref,
+        draft: p.draft,
+        author: p.user.login,
+        state: p.state,
+        body: p.body,
+      };
+      // The pages of this title and body the run has been served, so
+      // post_report attests only what the run was given to read: a title
+      // or body with other digests, or another page count, starts again.
+      const { pages, p: served } = paging(value, page);
+      const before = runState.pr_pages;
+      const same =
+        before &&
+        runState.pr_read &&
+        runState.pr_read.title === read.title &&
+        runState.pr_read.body === read.body &&
+        before.of === pages;
+      record({
+        pr_title: p.title,
+        pr_closes: closes,
+        pr_read: read,
+        pr_pages: {
+          of: pages,
+          served: [...new Set([...(same ? before.served : []), served])].sort((a, b) => a - b),
         },
-        page,
-      );
+      });
+      return text(value, page);
     },
   },
   conversation: {
@@ -1197,7 +1310,7 @@ const reviewTools = {
     },
   },
   file_issue: {
-    description: `Open one backlog issue, in the Task form's layout and labelled needs-operator (the operator adds needs-triage to have the triage bot plan it, or closes it), for a real finding outside this pull request's scope (pre-existing, in code the pull request does not touch or make worse), instead of reporting it as this pull request's finding. At most ${ISSUE_LIMIT} per run, one per finding ID per pull request (an issue already filed for it, open or closed, is returned instead, so a later round passes the ID the earlier report filed the problem under); refused once the run is stale, like post_report. Name each filed issue in the report. The server puts a zero-width space after each @, so a mention notifies no one.`,
+    description: `Open one backlog issue, in the Task form's layout and labelled needs-operator (the operator adds needs-triage to have the triage bot plan it, or closes it), for a real finding outside this pull request's scope (pre-existing, in code the pull request does not touch or make worse), instead of reporting it as this pull request's finding. Never use it for a security-relevant finding (a vulnerability, an exposed secret or anything else an attacker could use): those stay out of issues, per \`github-issue-file\` §1, and go to the repository's private vulnerability reporting. At most ${ISSUE_LIMIT} per run, one per finding ID per pull request (an issue already filed for it, open or closed, is returned instead, so a later round passes the ID the earlier report filed the problem under); refused once the run is stale, like post_report. Name each filed issue in the report. The server puts a zero-width space after each @, so a mention notifies no one.`,
     schema: {
       type: "object",
       properties: {
@@ -1274,7 +1387,7 @@ const reviewTools = {
   },
   post_report: {
     description:
-      "Post the round's report as one comment on this pull request. Allowed once per run; it cannot edit or delete. The body must carry the four plain reviewed lines (Closes, Base, Title, Head reviewed), one each at the start of a line, or the post is refused. The server appends a hidden marker naming this workflow run, which the workflow's report check looks for (run id and attempt), and puts a zero-width space after each @, so a mention notifies no one; the Title reviewed line must be the pull request's title verbatim.",
+      'Post the round\'s report as one comment on this pull request. Allowed once per run; it cannot edit or delete. Do not write the reviewed lines: the server ends the report with them, Title reviewed and Closes reviewed as the pr tool last served them in this run, Base reviewed as the base branch and commit this run diffed against, Head reviewed as the commit it checked out. The body\'s own text is kept, but neutralised so that nothing reads it as one of those lines or as the run marker: a "reviewed" after "Closes", "Base", "Title" or "Head", or a word ending in one, and spaces (any case) gets an invisible word joiner after its "r" (any other "reviewed" is left alone), and the "<" of every "<!--" is posted as "&lt;" (GitHub shows "<"; inside code it shows "&lt;"). It refuses when pr was not called in this run, when the pull request\'s title or closing references changed since pr served them (call pr again, check the change, then post), or until pr has served every page of a long title and body (it names every page still to read), and refuses once the run is stale, like inline_comment. The server appends a hidden marker naming this workflow run, which the workflow\'s report check looks for (run id and attempt), and puts a zero-width space after each @, so a mention notifies no one.',
     schema: {
       type: "object",
       properties: { body: { type: "string" } },
@@ -1285,35 +1398,63 @@ const reviewTools = {
       if (runState.report) return fail("this run has already posted its report");
       if (typeof body !== "string" || body.trim() === "")
         return fail("body must be non-empty text");
-      // Line endings as the workflow's grep reads them.
-      body = body.replace(/\r\n?/g, "\n");
-      const problem = reportLineProblem(body);
+      // Line endings as the workflow's grep reads them. The text as the
+      // model wrote it is kept for the public-content check, which reads
+      // it as well as what is posted: neutralising and quieting insert
+      // characters a check could miss a detail behind.
+      const written = body.replace(/\r\n?/g, "\n").trimEnd();
+      body = neutralised(written);
+      // The workflow checks the report's lines against the live pull
+      // request, so a stale run must end without a report. The reason is
+      // kept in the state file, where the workflow's report check finds
+      // it: such a run ends superseded, not failed, and leaves the verdict
+      // to the run the change started.
+      const why = stale();
+      if (why) {
+        record({ stale: why });
+        return fail(why);
+      }
+      if (runState.pr_title === undefined)
+        return fail(
+          "call the pr tool first: the report's Title reviewed and Closes reviewed lines are the title and closing references it served in this run",
+        );
+      // The title and closing references the run read must still be the
+      // pull request's: a report that named others would describe a change
+      // the run never saw.
+      const live = getJson(`repos/${repo}/pulls/${pr}`);
+      const liveCloses = closingRefs(live.body);
+      if (live.title !== runState.pr_title || !sameRefs(liveCloses, runState.pr_closes || []))
+        return fail(
+          `the pull request's ${live.title !== runState.pr_title ? "title" : "closing references"} changed since the pr tool served them; nothing posted. Call pr again, check the report against the change (a new closing reference's issue too), then post again`,
+        );
+      // Every page of the title and body the lines attest must have been
+      // served to the run: a closing reference on a page it never read
+      // would be named as reviewed. (A state file from a server before
+      // this records no pages; that run is held to them too.)
+      const pages = runState.pr_pages || { of: 1, served: [] };
+      const unread = [];
+      for (let n = 1; n <= pages.of; n++) if (!pages.served.includes(n)) unread.push(n);
+      const list = (ns) =>
+        ns.length > 1 ? `${ns.slice(0, -1).join(", ")} and ${ns[ns.length - 1]}` : `${ns[0]}`;
+      if (unread.length)
+        return fail(
+          `the pull request's title and body come in ${pages.of} pages and this run was served ${pages.served.length ? `page${pages.served.length > 1 ? "s" : ""} ${list(pages.served)} only` : "none of them"}; nothing posted. Call pr with ${unread.map((n) => `page: ${n}`).join(", then ")}, read ${unread.length > 1 ? "them" : "it"}, then post again`,
+        );
+      // Each line quieted as the body is, and kept in the state file as
+      // posted, so the workflow can tell the server's lines from others.
+      const lines = {
+        closes: `Closes reviewed: ${runState.pr_closes && runState.pr_closes.length ? runState.pr_closes.join(", ") : "none"}`,
+        base: `Base reviewed: ${env.BASE} at ${git(["rev-parse", `origin/${env.BASE}`]).trim()}`,
+        title: `Title reviewed: ${runState.pr_title}`,
+        head: `Head reviewed: ${env.HEAD_SHA}`,
+      };
+      for (const k of Object.keys(lines)) lines[k] = noMentions(lines[k]);
+      body = `${noMentions(body)}\n\n${Object.values(lines).join("\n")}`;
+      const problem = contentProblem([
+        ["body", written],
+        ["body", body],
+      ]);
       if (problem) return fail(problem);
-      // The Base reviewed line names the commit this run diffed against,
-      // which range_diff may later fetch by sha, so no other commit.
-      const diffedBase = `${env.BASE} at ${git(["rev-parse", `origin/${env.BASE}`]).trim()}`;
-      const named = reviewedLine(body, "Base reviewed");
-      if (named !== diffedBase)
-        return fail(
-          `the Base reviewed line must read "Base reviewed: ${diffedBase}" (the pr tool's base and base_sha), not "Base reviewed: ${named}"`,
-        );
-      // The workflow checks the report's head and base lines against the
-      // live pull request, so a stale run must end without a report.
-      const why = stale() || contentProblem([["body", body]]);
-      if (why) return fail(why);
-      // The title is the one free-text reviewed line, so it must be the
-      // pull request's own. Like the rest of the report it is posted with
-      // its mentions quieted, and the workflow drops the zero-width spaces
-      // on both sides before it compares the reviewed lines with the pull
-      // request, so they are dropped here too (a title copied from a filed
-      // issue's may hold them).
-      const title = getJson(`repos/${repo}/pulls/${pr}`).title;
-      const reviewedTitle = reviewedLine(body, "Title reviewed");
-      const bare = (x) => x.replaceAll("\u200b", "");
-      if (bare(reviewedTitle) !== bare(title))
-        return fail(
-          `the Title reviewed line must read "Title reviewed: ${title}" (the pull request's title, verbatim), not "Title reviewed: ${reviewedTitle}"`,
-        );
       const r = gh(
         [
           "api",
@@ -1325,11 +1466,11 @@ const reviewTools = {
           "--jq",
           ".html_url",
         ],
-        `${noMentions(body.trimEnd())}\n\n<!-- pr-review run ${env.GITHUB_RUN_ID}.${env.GITHUB_RUN_ATTEMPT} -->\n`,
+        `${body}\n\n<!-- pr-review run ${env.GITHUB_RUN_ID}.${env.GITHUB_RUN_ATTEMPT} -->\n`,
       );
       // Set once the post succeeded (calls run one at a time), so a
       // rejected request can be retried without a duplicate.
-      record({ report: true });
+      record({ report: true, posted: lines });
       return text(`posted ${r}`);
     },
   },

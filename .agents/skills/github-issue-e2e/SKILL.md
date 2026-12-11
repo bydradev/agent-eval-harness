@@ -258,6 +258,57 @@ One line per criterion, as the PR body lists them after the last fix. A
 *not verified* line says what would show it after merge (a scheduled run,
 a release) and is a caveat for the operator too.
 
+**A hosted scan that cannot complete.** When the kit's hosted
+`security-scan` has twice failed to complete on the pull request's current
+head, each time as the scan job GitHub cancelled at its time limit ("has
+exceeded the maximum execution time") or with `cause:` capacity refusal,
+provider overload or server error, rate limit or time budget, you may run
+the local scan on that head and post its result, as the kit's setup guide
+says under *The local security scan*. No other failure qualifies: not
+`cause:` key or credit, turn limit or other (the `cause:` decides even
+when the job then reaches its time limit); not a job cancelled by hand or
+by a newer run; nor one that names no class (a missing key secret, a
+model or effort setting the pinned CLI cannot use or check, OpenCode's
+server that did not start, a size limit, a refusal for lack of write
+access, a failed settings job, a moved base). Use a provider key the
+operator supplied for that repository's scans: set in the command's
+environment by the operator, or read from a file the operator named. A
+key counts as supplied only when the operator has said, for that
+repository's scans, which variable or file holds it; a key that is merely
+present in your environment does not count. It must be the key for the
+repository's scan provider: if the key the scan would use is not the one
+the operator named, the stand-in is unavailable. Pass it only into the
+scan command's environment; never print, store or search for one. With no key
+supplied, the stand-in is unavailable: say so in your report. Launch the
+command as the base's copy, written outside the checkout, never the
+head's, which the pull request
+may have changed: read it from GitHub's API with the base repository (the
+one the pull request is opened against, not the head's fork) named in
+full, never through the repository's git (`gh api --method GET
+"repos/<owner/repo>/contents/.github/scripts/security-scan-local.mjs"
+-f 'ref=<base>' --jq .content`, decoded with `base64 -d`, the branch passed
+as a field, never in the URL) into a file in a new temporary
+directory, then, if that file is not empty, `node` that file with
+`--pr <pr>`, then its `post` step with the result file, guarded the same
+way, each step only when the one before it succeeded, as the guide chains
+them. Without the command on the base branch there is no local scan to
+stand in. The `gh`, `base64`, `mktemp` and `node` that launch it are
+your shell's, so check them first (`command -v gh base64 mktemp node`) or
+launch from a
+checkout of the base with
+`--head <sha>`, as the guide says. Re-running the failed hosted scan once to get
+the second attempt is an ordinary re-run and is allowed. A result the scan
+marks eligible stands in for the hosted scan on that head, and lapses when the head moves: a new head needs the hosted scan
+again. Its findings are handled as any scan finding is (step 5). This
+narrows only the "checks pass" terms of this step and of `AGENTS.md`
+*Autonomy and escalation*: with an eligible stand-in posted, the failed
+`security-scan` check does not keep you from reporting the pull request
+ready, and the report's *Caveats for the operator* line says the check is
+red and why, and links the posted result. The check itself stays red: the
+stand-in neither re-runs nor overrides it, a `security-scan` check that
+branch protection requires is never bypassed, and merging stays the
+operator's decision.
+
 Leave `in-progress` on; the PR's `Closes #<n>` closes the issue on merge.
 Review rounds that arrive on the open PR afterwards are worked from the PR
 (step 5) with its approval re-check, not by re-running step 1 on the issue.
