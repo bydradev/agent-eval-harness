@@ -27,12 +27,14 @@
 // Options combine and repeat. Exits 1 when anything is found, 2 on a usage
 // error.
 //
-// agent-eval-harness copy of gh-agent-kit's script (kit commit 551ffdc).
-// Two differences: a path under `~/` is allowed in the standard,
+// agent-eval-harness copy of gh-agent-kit's script (kit commit 974379f).
+// One difference: a path under `~/` is allowed in the standard,
 // non-personal folders `~/Library/`, `~/.opencode/` and `~/.local/`, which the
 // harness's defaults and example config name, unless a `..` leads back out
-// of it; and `~/` also matches with repeated slashes (`~//Documents/...`),
-// which the kit's pattern lets through. Carry kit changes over by hand.
+// of it anywhere later on the line (folder names such as "Application
+// Support" hold spaces, so the check runs past them, for up to 512
+// characters so a long line stays linear to scan). Carry kit changes over by
+// hand.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -48,7 +50,7 @@ import { fileURLToPath } from "node:url";
 const PATTERNS = [
   [
     "a claude.ai link",
-    /(?<!downloads\.)claude\.ai\/(?!code(?![\w/-])|install\.(?:sh|ps1|cmd)(?![\w/-]))[\w-]/i,
+    /(?<!downloads\.)claude\.ai\/(?!code(?![\p{L}\p{N}_/-])|install\.(?:sh|ps1|cmd)(?![\p{L}\p{N}_/-]))[\p{L}\p{N}_-]/iu,
   ],
   ["a Claude-Session trailer", /Claude-Session:[ \t]*[^\s`]/i],
   ["a project attribution marker", /claude-projects-attribution\s*:/i],
@@ -56,10 +58,11 @@ const PATTERNS = [
   [
     "a local or project-storage path",
     new RegExp(
-      String.raw`(?<![\w.-])(?:/mnt/|/workspace/|/root/|/home/(?!(?:runner|linuxbrew|you)\b)` +
-        String.raw`|/Users/(?!you\b)|/Volumes/|(?:/private)?/var/folders/)[\w.-]` +
-        String.raw`|(?<![\w.-])(?:/tmp/claude|~/+(?!(?:Library|\.opencode|\.local)/(?![\w./-]*?(?<=/)\.\.(?![\w.-])))[\w.-]+/)` +
-        String.raw`|\b[A-Za-z]:\\Users\\(?!you\b)[\w.-]`,
+      String.raw`(?<![\w.-])(?:/mnt/|/workspace/|/root/|/home/(?!(?:runner|linuxbrew|you)(?![\p{L}\p{N}_]))` +
+        String.raw`|/Users/(?!you(?![\p{L}\p{N}_]))|/Volumes/|(?:/private)?/var/folders/)[\p{L}\p{N}_.-]` +
+        String.raw`|(?<![\w.-])(?:/tmp/claude|~/+(?!(?:Library|\.opencode|\.local)/(?![^\n\x60'"<>]{0,512}?(?<=/)\.\.(?=[/\s\x60'"<>]|$)))[\p{L}\p{N}_.-]+/)` +
+        String.raw`|\b[A-Za-z]:\\Users\\(?!you(?![\p{L}\p{N}_]))[\p{L}\p{N}_.-]`,
+      "u",
     ),
   ],
 ];
@@ -69,13 +72,13 @@ const PATTERNS = [
 // It ends where no letter or digit follows: `_` never appears in a domain,
 // and a `-` after the letters-only top-level label opens a suffix
 // (`sam@corp.example-related`) or Markdown emphasis closes it (`_..._`).
-const EMAIL = /(?<![\w.%+\\-])([\w.%+-]+(?:\[bot\])?)@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![A-Za-z0-9])/g;
+const EMAIL = /(?<![\p{L}\p{N}_.%+\\-])([\p{L}\p{N}_.%+-]+(?:\[bot\])?)@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![A-Za-z0-9])/gu;
 // The same address ending only where no word character or `-` follows. Where
 // EMAIL stops early (before a `-` or `_`), this one keeps searching and can
 // find an address that overlaps it (`noreply@x.example-sam@corp.example`)
 // or the whole domain a `-` continues, so a line is checked with both and
 // nothing this one finds is lost to the earlier end.
-const EMAIL_WHOLE = /(?<![\w.%+\\-])([\w.%+-]+(?:\[bot\])?)@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\w-])/g;
+const EMAIL_WHOLE = /(?<![\p{L}\p{N}_.%+\\-])([\p{L}\p{N}_.%+-]+(?:\[bot\])?)@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\p{L}\p{N}_-])/gu;
 // An address right after a complete literal escape in a string, in JSON or
 // source text (`"Contact:\nsam@corp.example"`), which the patterns above pass
 // over: their start may not follow a backslash, so that `\n@AGENTS.md` stays
@@ -124,10 +127,12 @@ function escapeStarts(line) {
         if (u) [len, code] = [6, parseInt(u[1], 16)];
         else if (x) [len, code] = [4, parseInt(x[1], 16)];
         else if (o) [len, code] = [1 + o[1].length, parseInt(o[1], 8)];
-        // A space, or a slash, ? or # after the authority (the user
-        // information is only between scheme:// and the first of them), ends
-        // the URL's part.
-        if (code < 0x21 || [35, 47, 63].includes(code)) url = false;
+        // Whitespace either checker knows, a control character, or a slash,
+        // ? or # after the authority (the user information is only between
+        // scheme:// and the first of them), ends the URL's part.
+        const ch = String.fromCharCode(code);
+        if (code < 0x21 || URL_SEPARATOR.test(ch) || ch === "/" || ch === "?" || ch === "#")
+          url = false;
         // Any character a local part cannot hold ends the text before it, so
         // an address may start after its escape (`\u003c` in Go's JSON); an
         // escaped backslash is followed by literal text (`C:\\new`).
@@ -136,7 +141,7 @@ function escapeStarts(line) {
       } else if (line.startsWith(quote, j)) {
         [j, quote, raw, url] = [j + quote.length, null, false, false];
       } else {
-        if (/[ \t\r\n\f\v/?#]/.test(c)) url = false;
+        if (URL_SEPARATOR.test(c) || /[/?#]/.test(c)) url = false;
         j++;
       }
     } else {
@@ -152,7 +157,7 @@ function escapeStarts(line) {
         continue;
       }
       if (scheme(j) >= 0) [url, j] = [true, scheme(j)];
-      else if (/[ \t\r\n\f\v'"`/?#]/.test(c)) url = false;
+      else if (URL_SEPARATOR.test(c) || /['"`/?#]/.test(c)) url = false;
       j++;
     }
   }
@@ -161,17 +166,22 @@ function escapeStarts(line) {
 // A URL's user information (scheme://user@host or scheme://user:password@host),
 // as tests of code that refuses credentials in URLs hold, is not an address:
 // a match whose text before it ends as
-// /[A-Za-z][A-Za-z0-9+.-]*:\/\/(?:[^\s/?#@:]*:)?$/ matches is skipped.
+// /[A-Za-z][A-Za-z0-9+.-]*:\/\/(?:[^\s\u0085\u001c-\u001f/?#@:]*:)?$/ matches is skipped.
 // mailto: has no //, so an address after it is still found.
 // userinfoEnds finds those positions of a line in one pass: testing the
 // text before each match instead takes quadratic time on a line of many.
 // A position follows a `://` whose scheme run (letters, digits, `+`, `.`
 // and `-`) holds a letter, where the scheme can start, or follows that and
-// a run without whitespace, `/`, `?`, `#`, `@` or `:`, then a `:`. Neither
+// a run without a URL separator, `/`, `?`, `#`, `@` or `:`, then a `:`. Neither
 // run can hold a `://`, so each character is read a bounded number of
 // times.
 const SCHEME_CHAR = /[A-Za-z0-9+.-]/;
-const USER_CHAR = /[^\s/?#@:]/;
+// The union of JavaScript's \s and Python's \s for str, so a URL's user
+// information ends only where both checkers end it: JavaScript adds
+// U+FEFF, Python U+0085 and U+001C–U+001F. escapeStarts ends a URL on the
+// same set.
+const URL_SEPARATOR = /[\s\u0085\u001c-\u001f]/;
+const USER_CHAR = /[^\s\u0085\u001c-\u001f/?#@:]/;
 export function userinfoEnds(line) {
   const ends = new Set();
   for (let k = line.indexOf("://"); k !== -1; k = line.indexOf("://", k + 3)) {
@@ -220,6 +230,18 @@ const ATTRIBUTION = [
   /^_Requested by \*\*[^*\n]+\*\* · \[project thread\]\(https:\/\/claude\.ai\/code\/project\/chan_[A-Za-z0-9]+\?thread=cmsg_[A-Za-z0-9]+\)_$/,
 ];
 
+// The padding both JavaScript's trim() and Python's str.strip() remove, so
+// the attribution exception is no wider than either checker's: JavaScript
+// strips U+FEFF alone, Python U+0085 and U+001C–U+001F alone.
+const ATTRIBUTION_PADDING = /[ \t\n\v\f\r\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
+function trimAttribution(line) {
+  let start = 0;
+  let end = line.length;
+  while (start < end && ATTRIBUTION_PADDING.test(line[start])) start++;
+  while (end > start && ATTRIBUTION_PADDING.test(line[end - 1])) end--;
+  return line.slice(start, end);
+}
+
 function privateAddress(local, domain) {
   local = local.toLowerCase();
   domain = domain.toLowerCase();
@@ -236,7 +258,7 @@ export function scan(text, allowAttribution = false) {
   const skip =
     allowAttribution &&
     lines.length >= 2 &&
-    ATTRIBUTION.every((pattern, i) => pattern.test(lines[i].trim()))
+    ATTRIBUTION.every((pattern, i) => pattern.test(trimAttribution(lines[i])))
       ? 2
       : 0;
   const found = [];
@@ -343,6 +365,28 @@ function changedFiles(range) {
   return out;
 }
 
+// A text file is read strictly: malformed UTF-8 (or an unreadable file) is a
+// usage error, as in the Python copy, and the message names only the option,
+// never the file, its bytes or a traceback. --range and --files keep git's
+// replacement decoding.
+function readTextFile(option, value, print) {
+  let bytes;
+  try {
+    bytes = fs.readFileSync(value);
+  } catch {
+    print(`error: --${option} requires a readable UTF-8 file`);
+    return null;
+  }
+  try {
+    // ignoreBOM keeps a leading U+FEFF, as Python's utf-8 codec and
+    // readFileSync("utf8") do.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    print(`error: --${option} requires a readable UTF-8 file`);
+    return null;
+  }
+}
+
 export function main(argv, print = console.log) {
   const sources = [];
   const pending = [];
@@ -364,8 +408,11 @@ export function main(argv, print = console.log) {
   }
   for (const [option, value] of pending) {
     if (option === "title") sources.push(["title", value, false]);
-    if (option === "pr-body") sources.push(["body", fs.readFileSync(value, "utf8"), true]);
-    if (option === "text") sources.push([`text ${value}`, fs.readFileSync(value, "utf8"), false]);
+    if (option === "pr-body" || option === "text") {
+      const text = readTextFile(option, value, print);
+      if (text === null) return 2;
+      sources.push([option === "pr-body" ? "body" : `text ${value}`, text, option === "pr-body"]);
+    }
     if (option === "range")
       for (const [sha, message] of commits(value))
         sources.push([`commit ${sha.slice(0, 7)}`, message, false]);
