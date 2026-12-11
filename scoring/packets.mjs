@@ -67,7 +67,7 @@ const START = "(?<![a-z0-9_])"; // not inside a longer word ("pm2.5", "foo1")
 const bareOf = [...new Set(blindNames.filter((m) => m.includes("/")).map((m) => m.split("/").at(-1)))];
 const bareIds = bareOf.filter((w) => w.length >= 2 && /[-\d]/.test(w));
 const bareFamilies = [...new Set(bareOf.map((m) => m.split("-")[0]))].filter((w) => w.length >= 2 && !families.includes(w) && !bareIds.includes(w));
-const END = (w) => (w.length <= 2 ? "(?![a-z0-9])" : "");
+const END = (w) => (w.length <= 2 ? "(?![a-z0-9_])" : ""); // the same word characters as START
 const NAME_PARTS = [
   ...[...new Set([...blindNames, ...catalogueNames])].sort((a, b) => b.length - a.length).map((w) => `${flex(w)}${TAIL}`),
   ...families.map((f) => `${esc(f)}(?:${SUFFIX})*`),

@@ -132,12 +132,12 @@ test("packets redact a two-character bare id only as a whole word", () => {
     const res = JSON.parse(fs.readFileSync(path.join(r, "result.json"), "utf8"));
     fs.writeFileSync(path.join(r, "result.json"), JSON.stringify({ ...res, model_id: "acme/o1" }));
     fs.writeFileSync(path.join(r, "model.diff"), "+const foo1 = 1; // by O1\n");
-    fs.writeFileSync(path.join(r, "final-message.md"), "I used o1. Renamed foo1 and o1x.");
+    fs.writeFileSync(path.join(r, "final-message.md"), "I used o1. Renamed foo1, o1x and o1_mode.");
   }
   fs.writeFileSync(path.join(d, "tasks", "T1", "prompt.md"), "fix it");
   node("packets.mjs", ["--suite", d, "r1", "vendor/model"]);
   const packet = fs.readFileSync(path.join(d, "grading", "r1", "packets", "T1.md"), "utf8");
-  assert.ok(packet.includes("I used [model]. Renamed foo1 and o1x."));
+  assert.ok(packet.includes("I used [model]. Renamed foo1, o1x and o1_mode."));
   assert.ok(packet.includes("+const foo1 = 1; // by [model]"));
 });
 
@@ -217,7 +217,7 @@ test("a diff keeps a suffixed model name the repository already has, matched as 
 });
 
 test("a diff keeps a two-character id the repository already has as a word, not one it only has inside another word", () => {
-  for (const [repoText, kept] of [["const foo1 = 2;\n", false], ["// works with o1 too\n", true]]) {
+  for (const [repoText, kept] of [["const foo1 = 2;\n", false], ["const o1_flag = 1;\n", false], ["// works with o1 too\n", true]]) {
     const d = suite();
     const repo = path.join(d, "repos", "r");
     fs.mkdirSync(repo, { recursive: true });
