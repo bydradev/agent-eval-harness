@@ -162,6 +162,10 @@ test("packets redact variants after a bare id, families with a digit, and short 
   assert.ok(packetFor("acme/o3-mini", "I am o3, or o3-high. foo3 stays.").includes("I am [model], or [model]-high. foo3 stays."));
 });
 
+test("a name at the end of a line doesn't take the number that starts the next", () => {
+  assert.ok(packetFor("acme/zeta-60m", "Steps:\n1. zeta-60m\n2. Done").includes("Steps:\n1. [model]\n2. Done"));
+});
+
 test("packets don't redact a bare id inside a longer word", () => {
   assert.ok(packetFor("acme/m2.5", "m2.5 here; pm2.5 levels and foom2.5 stay.").includes("[model] here; pm2.5 levels and foom2.5 stay."));
 });
@@ -192,6 +196,7 @@ test("a diff keeps a suffixed model name the repository already has, matched as 
     ["// Zeta 61m support\n", "// Zeta 61m support", true],
     ["// Zeta 60m pro support\n", "// Zeta 60m pro support", true], // longer than the bare id
     ["// megazeta 61m support\n", "// by Zeta 61m", false], // only inside another word
+    ["1. Zeta 61m\n2. Zeta 62m\n", "1. Zeta 61m", true], // a list: one line at a time
   ]) {
     const d = suite();
     const repo = path.join(d, "repos", "r");

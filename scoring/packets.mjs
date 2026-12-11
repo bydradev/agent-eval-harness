@@ -50,11 +50,13 @@ const blindNames = [...new Set([...models, ...modelIds])];
 const catalogueNames = (() => { try { const j = JSON.parse(fs.readFileSync(path.join(root, "cache", "models-catalogue.json"), "utf8")); const out = []; const walk = (o) => { if (o && typeof o === "object") { if (typeof o.id === "string" && modelIds.includes(o.id) && typeof o.name === "string") out.push(o.name); for (const v of Object.values(o)) walk(v); } }; walk(j); return out; } catch { return []; } })();
 const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const families = [...new Set(blindNames.map((m) => m.split("-")[0]))].filter((w) => w.length >= 3);
-const SUFFIX = "[\\s_-]*(?:[a-z]?\\d+(?:\\.\\d+)*[a-z]?|flash|pro|mini|max|turbo|lite|chat|reasoner|coder|instruct|preview|thinking)";
+// Separators within a name: spaces, tabs, "_" and "-", never a line break, so
+// a name at the end of a line doesn't take the "2." that starts the next one.
+const SUFFIX = "[ \\t_-]*(?:[a-z]?\\d+(?:\\.\\d+)*[a-z]?|flash|pro|mini|max|turbo|lite|chat|reasoner|coder|instruct|preview|thinking)";
 // Version or size words after a name ("-pro", "-instruct"), each a whole
 // word, so a variant isn't left showing after "[model]".
 const TAIL = `(?:${SUFFIX}(?![a-z0-9]))*`;
-const flex = (w) => esc(w).replace(/[- ]/g, "[\\s_-]*");
+const flex = (w) => esc(w).replace(/[- ]/g, "[ \\t_-]*");
 const START = "(?<![a-z0-9_])"; // not inside a longer word ("pm2.5", "foo1")
 // Names without their provider prefix ("vendor/zeta-60m" is also written
 // "zeta-60m"), from the start of a word:
@@ -85,15 +87,16 @@ const blindDiff = (d, repoNames) => d.split("\n").map((l) => (l.startsWith("+") 
 // The names the repository already contains, as MODEL_RE itself matches them
 // (same boundaries, same alternative): git grep only finds candidate lines,
 // with a looser POSIX version of the pattern (no (?:...), lookarounds, \d or
-// \s), and MODEL_RE is run on those lines. No match makes git grep exit 1.
-const toPosix = (src) => src.replace(/\(\?<?[!=][^)]*\)/g, "").replace(/\(\?:/g, "(").replace(/\\d/g, "[0-9]").replace(/\[\\s/g, "[[:space:]").replace(/\\s/g, "[[:space:]]");
+// \t), and MODEL_RE is run on each of those lines. No match makes git grep exit 1.
+const toPosix = (src) => src.replace(/\(\?<?[!=][^)]*\)/g, "").replace(/\(\?:/g, "(").replace(/\\d/g, "[0-9]").replace(/\\t/g, "\t");
 // -I: a binary file's "Binary file <path> matches" line would turn its path
 // into a repository name. Any failure but "no match" is reported, since it
 // leaves the set empty and every repository name is then redacted too.
 const repoNamesFor = (repo, base) => {
   let lines = "";
   try { lines = execFileSync("git", ["-C", path.join(C.reposDir, repo), "grep", "-IhiE", toPosix(NAME_PARTS.join("|")), base], { encoding: "utf8", maxBuffer: 1 << 28 }); } catch (e) { if (e.status !== 1) console.error(`warning: searching ${repo} for model names failed (${e.code || `exit ${e.status}`}); names it contains are redacted too`); }
-  return new Set([...lines.matchAll(MODEL_RE)].map((m) => m[0].toLowerCase()));
+  // One line at a time, as blindDiff matches added lines.
+  return new Set(lines.split("\n").flatMap((l) => [...l.matchAll(MODEL_RE)].map((m) => m[0].toLowerCase())));
 };
 // Paths under the home folder are shown as ~/..., as in the grader prompt.
 const shown = (p) => p.replace(/^\/Users\/[\w.-]+|^\/home\/[\w.-]+/, "~");
