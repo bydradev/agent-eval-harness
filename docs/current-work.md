@@ -12,6 +12,9 @@ Nothing.
 
 ## Done
 
+- 2026-12-11: the public-content check also catches paths and addresses
+  whose letters are written with combining marks (kit commit 5907864)
+  ([#28](https://github.com/bydradev/agent-eval-harness/issues/28)).
 - 2026-12-11: packets redact a model's name written without its provider
   prefix (`zeta-60m` for `vendor/zeta-60m`), its family (on its own when it
   has a digit, otherwise with a version or size word after it), and variant
