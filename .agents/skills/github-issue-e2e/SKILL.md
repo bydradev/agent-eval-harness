@@ -279,24 +279,25 @@ present in your environment does not count. It must be the key for the
 repository's scan provider: if the key the scan would use is not the one
 the operator named, the stand-in is unavailable. Pass it only into the
 scan command's environment; never print, store or search for one. With no key
-supplied, the stand-in is unavailable: say so in your report. Launch the
-command as the base's copy, written outside the checkout, never the
-head's, which the pull request
-may have changed: read it from GitHub's API with the base repository (the
-one the pull request is opened against, not the head's fork) named in
-full, never through the repository's git (`gh api --method GET
+supplied, the stand-in is unavailable: say so in your report. A pull
+request whose base is not the default branch has no stand-in: any writer
+can make that branch and put their own command on it. Launch the command
+as the default branch's copy, written outside the checkout, never the
+head's, which the pull request may have changed, nor the base's: read it
+from GitHub's API with the base repository (the one the pull request is
+opened against, not the head's fork) named in full, never through the
+repository's git (`gh api --method GET
 "repos/<owner/repo>/contents/.github/scripts/security-scan-local.mjs"
--f 'ref=<base>' --jq .content`, decoded with `base64 -d`, the branch passed
+-f 'ref=<default branch>' --jq .content`, decoded with `base64 -d`, the branch passed
 as a field, never in the URL) into a file in a new temporary
 directory, then, if that file is not empty, `node` that file with
 `--pr <pr>`, then its `post` step with the result file, guarded the same
 way, each step only when the one before it succeeded, as the guide chains
-them. Without the command on the base branch there is no local scan to
-stand in. The `gh`, `base64`, `mktemp` and `node` that launch it are
+them. Without the command on the default branch there is no local scan
+to stand in. The `gh`, `base64`, `mktemp` and `node` that launch it are
 your shell's, so check them first (`command -v gh base64 mktemp node`) or
-launch from a
-checkout of the base with
-`--head <sha>`, as the guide says. Re-running the failed hosted scan once to get
+launch from a checkout of the default branch with `--head <sha>`, as the
+guide says. Re-running the failed hosted scan once to get
 the second attempt is an ordinary re-run and is allowed. A result the scan
 marks eligible stands in for the hosted scan on that head, and lapses when the head moves: a new head needs the hosted scan
 again. Its findings are handled as any scan finding is (step 5). This
