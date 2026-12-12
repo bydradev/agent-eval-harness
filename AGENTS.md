@@ -159,9 +159,10 @@ GitHub Issues are the backlog. Keep dated status and issue links in `docs/curren
   that names no class (a missing key secret, a model or effort setting the
   pinned CLI cannot use or check, OpenCode's server that did not start, a
   size limit, a refusal for lack of write access, a failed settings job, a
-  moved base). Run the kit's local scan on that head and post its result
-  with its `post` step, launching the command as the base's copy, written
-  outside the checkout (never the head's), as the
+  moved base). A pull request whose base is not the default branch has no
+  stand-in. Run the kit's local scan on that head and post its result with
+  its `post` step, launching the command as the default branch's copy,
+  written outside the checkout (never the head's or the base's), as the
   [setup guide](https://github.com/bydradev/gh-agent-kit/blob/main/docs/setup.md#the-local-security-scan)
   says, with a provider key the operator supplied for that repository's
   scans: set in the command's environment by the operator, or read from a
