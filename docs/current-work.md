@@ -12,6 +12,11 @@ Nothing.
 
 ## Done
 
+- 2026-12-12: adopted gh-repo-bootstrapper v0.29.2 and gh-agent-kit
+  v0.12.1. Only routine Release Please PRs limited to generated release
+  metadata get the release exception to independent review. Dependabot
+  PRs still require it. The automated reviewer now notes unrelated
+  non-security findings for the operator without opening issues.
 - 2026-12-12: gh-agent-kit v0.12.0 installed (684fc33) over v0.11.5. It adds
   `rerun-on-runner-shutdown`, which re-runs, once, the failed jobs of a
   review, scan or triage run whose runner shut down, when the run is still

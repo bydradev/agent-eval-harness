@@ -2440,18 +2440,15 @@ jobs:
           # above. With no state file (a run that never called pr or a
           # posting tool, or a server from before the file) nothing is
           # known, and nothing is asked. The message gives that step budget
-          # and the minutes left, and does not ask for a hurried report: a
-          # complete review is posted, an incomplete one is finished first,
-          # and only when the steps or time left do not allow that is a
-          # report posted that names what was not read, with the verdict
-          # Changes required when a blocking finding is open and Operator
-          # decision needed otherwise (the operator accepts the unread part
-          # or not). The ask runs under timeout for the time that is left;
-          # only timeout's 10 s kill grace and the CLI's shutdown come out
-          # of the reserve. An attempt that ends in error, runs out of that
-          # time, is closed or reaches the turn limit fails here as the run
-          # above would; a clean one still without a report fails at "Fail
-          # when no review report was posted". Claude Code keeps no session
+          # and the minutes left. If too little remains to finish the
+          # review, list the gaps under Limits and apply the
+          # github-pr-review skill's verdict order. Partial coverage can
+          # never earn a clean verdict. The ask runs under timeout for
+          # the remaining time. Only timeout's 10 s kill grace and the
+          # CLI's shutdown come out of the reserve. An error, timeout,
+          # closure or turn limit still fails the run. A clean exit without
+          # a report fails at "Fail when no review report was posted".
+          # Claude Code keeps no session
           # (--no-session-persistence), so its runner is not asked again.
           state="$RUNNER_TEMP/agent-kit-state.json"
           unreported=$(jq -r '.report == false and (.stale // "") == ""' "$state" 2>/dev/null || echo false)
@@ -2469,7 +2466,7 @@ jobs:
               reads="$((left - 3)) steps"
               [ "$left" -ne 4 ] || reads="one step"
               [ "$left" -ne 3 ] || reads="no steps"
-              ask="Your run ended without posting this review's report with post_report, and the review owes one. You have $reads to read, then one step to post the report and one to end the run: a run that uses all $left steps it has left fails on the step limit. You have $budget before the run is stopped. Do not hurry a report to end the run. If your review is complete, post the report now, as the github-pr-review skill says. Otherwise, finish the review first: read what the skill says to read before the report, then post it. Only if the steps or the time you have left do not allow that, post a report that lists under Limits everything you did not read, with the verdict Changes required if a blocking finding is open, and otherwise Operator decision needed, since the operator has to accept what was not read: a review that did not read everything never gets the verdict that finds nothing blocking."
+              ask="Your run ended without posting this review's report with post_report, and the review owes one. You have $reads to read, then one step to post the report and one to end the run: a run that uses all $left steps it has left fails on the step limit. You have $budget before the run is stopped. Do not hurry a report to end the run. If your review is complete, post the report now, as the github-pr-review skill says. Otherwise, finish the review first: read what the skill says to read before the report, then post it. Only if the steps or the time you have left do not allow that, post a report that lists under Limits everything you did not read. Give Operator decision needed first for unresolved disputes over blockers, risk acceptance or blockers remaining after three rounds. Otherwise give Changes required for an open or partly fixed blocker, and Operator decision needed for remaining incomplete coverage. Never give a clean verdict for incomplete coverage."
               status=0
               asked_at=$(date +%s)
               bound=(timeout -k 10 "$remaining")

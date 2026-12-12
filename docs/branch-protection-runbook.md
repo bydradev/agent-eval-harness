@@ -1,4 +1,4 @@
-<!-- gh-repo-bootstrapper: template-owned; sha256=934cb22493dbe42d0223d43f6aaa5b130684ebe5658aebdebffd1610f0d20484 -->
+<!-- gh-repo-bootstrapper: template-owned; sha256=f516ff9243e38f02eba6e7807e977bf412e8c44f23524d833d6857348441150a -->
 # Branch protection runbook
 
 Use this when a required check blocks a pull request, most often a release
@@ -105,18 +105,19 @@ binds administrators, the operator included. Repair or retrigger the workflow
 through its supported mechanism. Never drop a required check, use an admin
 bypass, or disable protection to land a change.
 
-If the rule itself still blocks after materially distinct attempts, stop and
-ask for explicit operator authorization. An approved temporary change must:
+If the rule itself is incorrect and still blocks after materially distinct
+attempts, stop and ask for explicit operator authorization to repair it.
+Keep every required gate effective throughout. A temporary repair must:
 
 1. save the complete live rule and an exact restoration payload first;
 2. name the single PR and the reason;
-3. record the before state, the change, the merge or repair, and the after
+3. record the before state, the change, the repair result and the after
    state;
 4. restore protection immediately; and
 5. independently re-query the complete rule, App IDs included, and diff it.
 
-Making the protected path work is always preferred; a temporary change is
-never the normal release procedure.
+Verify the PR against the restored rule before merging. Permission to repair
+a rule grants no merge authority.
 
 ## Commands
 
