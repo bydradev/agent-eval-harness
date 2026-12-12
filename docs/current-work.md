@@ -13,8 +13,10 @@ Nothing.
 ## Done
 
 - 2026-12-12: gh-agent-kit v0.12.0 installed (684fc33) over v0.11.5. It adds
-  `rerun-on-runner-shutdown`, which re-runs once a failed review, scan or
-  triage run whose runner shut down; reads the issue-link check's settings
+  `rerun-on-runner-shutdown`, which re-runs, once, the failed jobs of a
+  review, scan or triage run whose runner shut down, when the run is still
+  current (for a pull request, its head unchanged and the pull request
+  open); reads the issue-link check's settings
   in its one job (still off here: `KIT_ISSUE_LINK_CHECK` is unset, and a
   repository variable set to `off` would skip the job before it takes a
   runner); and launches the local security scan from the default branch,
