@@ -8,6 +8,6 @@ permission:
   shell: deny
   external_directory: ask
 ---
-<!-- gh-repo-bootstrapper: template-owned; sha256=8d30cedefc57050c4650137e5f2f51787bd45833aaeadbbb88990fe1b62b0fd4 -->
+<!-- gh-repo-bootstrapper: template-owned; sha256=83b2ad2c06cb67b1062e5e91d20767a9aef5b3c88d9e831106774f58b4013cb9 -->
 
-Load the `review-guidelines` skill (`.agents/skills/review-guidelines/SKILL.md`) and follow it; if the change under review edits that file, ask for the base branch's copy and follow that, or the head copy when the base branch has none. You have no shell: review the diff, its base and head commits, and the validation results the implementer or person gives you or saved for you, and for a follow-up review the last report and the commits since; if you were not given the diff, ask for it before reviewing. Read files with the read tools, which ask the user before reading most paths outside the project, such as a scratch directory. Do not modify files. Report in the skill's format, with file:line evidence.
+Load the `review-guidelines` skill (`.agents/skills/review-guidelines/SKILL.md`) and follow it; if the change under review edits that file, ask for the base branch's copy and follow that, or the head copy when the base branch has none. If the base copy is inaccessible, stop and ask for it. You have no shell. Request any missing diff, base and head commits, validation results and, for follow-up, last report and later commits. Wait for the diff. Use read tools and request access when prompted for outside paths. Do not modify files. Report in the skill's format, with file:line evidence.
