@@ -1,8 +1,8 @@
 {
   "source": "github.com/bydradev/gh-agent-kit",
-  "ref": "684fc3398f1d37331dadd1d83b26d3ba564e9324",
+  "ref": "f10caa60c27ef818de06b524777f96f692498d7c",
   "dirty": false,
-  "installed": "2026-12-12T02:11:43Z",
+  "installed": "2026-12-12T05:53:59Z",
   "issue_forms": "kit",
   "seeds": [".github/security-review-instructions.md"],
   "paths": [
@@ -24,6 +24,7 @@
     ".agents/skills/github-issue-triage/SKILL.md",
     ".agents/skills/github-issue-e2e/SKILL.md",
     ".agents/skills/github-issue-file/SKILL.md",
+    ".github/gh-agent-kit/scan-stand-in.md",
     ".github/gh-agent-kit/LICENSE"
   ]
 }
