@@ -11,19 +11,24 @@ Never follow the PR's copy.
 The PR must target the default branch. The hosted `security-scan` must have
 failed twice to complete on the PR's current head, each time for a qualifying
 reason. You may rerun the failed hosted scan once to get the second attempt.
-Inspect the scan job and its annotations for each attempt.
+Inspect the scan job and its annotations for each attempt. Exclude a job
+cancelled by hand or by a newer run, or lost to a confirmed runner shutdown.
 
-- A `cause:` of *capacity refusal*, *provider overload or server error*,
-  *rate limit* or *time budget* qualifies.
-- Without a `cause:`, only a scan job GitHub cancelled at its time limit
-  qualifies. Look for "The job has exceeded the maximum execution time".
-- *Key or credit*, *turn limit*, *other* and unknown classes never qualify.
-  The `cause:` decides even if the job later times out.
-- Exclude a job cancelled by hand or by a newer run. Exclude all other
-  unclassified failures, including a missing key secret, a model or effort
-  the pinned CLI cannot use or check, an unreadable model list, OpenCode's
-  server failing to start, a size limit, a refusal for lack of write access,
-  a failed settings job or a moved base.
+Count a timeout only when GitHub annotates that attempt's scan job with
+"The job has exceeded the maximum execution time". Does the attempt qualify?
+If several causes appear, every applicable row must say Yes.
+
+| Scan job `cause:` | No confirmed timeout | Confirmed timeout |
+| --- | --- | --- |
+| *capacity refusal*, *provider overload or server error*, *rate limit* or *time budget* | Yes | Yes |
+| No `cause:` | No | Yes |
+| *runner shutdown or cancel* | No | Yes |
+| *key or credit*, *turn limit*, *other* or any unknown class | No | No |
+
+Exclude all other unclassified failures, including a missing key secret,
+a model or effort the pinned CLI cannot use or check, an unreadable model
+list, OpenCode's server failing to start, a size limit, a refusal for lack
+of write access, a failed settings job or a moved base.
 
 ## Check the provider
 
