@@ -2,7 +2,7 @@
 name: fresh-eyes-review
 description: Use before completing substantial work, readying a branch or PR for review, or handling review findings.
 ---
-<!-- gh-repo-bootstrapper: template-owned; sha256=56f4a11766e2de6714849742a4a32e72d92142bf74ea959b05673c10b576ef95 -->
+<!-- gh-repo-bootstrapper: template-owned; sha256=9a4304550d1df0c4b947e8c5bdc55df09566d29379d62f8b48dfb70c7bf02483 -->
 
 # Independent fresh-eyes review
 
@@ -21,15 +21,17 @@ cross-cutting edits and any change with uncertain impact.
 - For other work, only isolated, low-risk edits such as typo fixes can
   skip independent review, and only where repository rules allow it.
 
-Use another agent or person. Review each substantial phase and the whole
-change before completion or PR readiness. One review covers both for the
-same outcome, base and head. Require follow-up on material changes,
-including fixes. For rebases and immaterial edits apply `review-guidelines`.
+Use another agent or person. A separate agent may use the same harness
+and model. Prefer stronger reasoning and another model family when available.
+
+Review each substantial phase and the whole change before completion
+or PR readiness. One review covers both for the same outcome, base and
+head. Require follow-up on material changes, including fixes. For rebases
+and immaterial edits apply `review-guidelines`.
 Incomplete coverage never clears the gate. Obtain the missing review or
 report a blocker.
 
-Prefer stronger reasoning and another model family when available. Provide
-the request, requirements, diff, base and head commits, validation results
+Provide the request, requirements, diff, base and head commits, validation results
 and base review rules. Include earlier reports and subsequent commits.
 The reviewer independently applies `review-guidelines`.
 
@@ -57,7 +59,7 @@ used from within OpenCode" (OpenCode issue 49723, open on 2026-10-22). Run that
 reviewer with another model or use another reviewer; don't loosen its
 permissions.
 
-## Cross-family review recipe
+## Optional cross-family review recipe
 
 Use `worktrees-and-scratch`. Save the handoff and prompt there, telling
 the reviewer to follow the saved rules instead of the worktree's. Use the
@@ -78,8 +80,5 @@ Stop on read errors. Set `base` and `head` to the reviewed commits and
 )
 ```
 
-Only after success, run the reviewer read-only inside a worktree, e.g.
-`codex exec --sandbox read-only --ephemeral -o <out> - < <prompt>`.
-For a Codex implementer use another installed harness in read-only mode
-(e.g. Claude Code, Antigravity or OMO). Assess the report as above and
-remove the scratch files.
+Only after success, run the reviewer read-only inside a worktree.
+Assess the report as above and remove the scratch files.
