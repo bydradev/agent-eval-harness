@@ -827,19 +827,12 @@ jobs:
         run: |
           echo "::error::the settings job failed (its log names the setting and where it came from); not scanned"
           exit 1
-      # A completed scan leaves a record comment naming the head and the
-      # base commit it scanned; a run that failed adds only a notice, no
-      # record line, and a skipped job would report success in its place. So an edit
-      # other than a base change is skipped only when the record names this
-      # head and the base branch's current commit (a base push raises no
-      # pull request event, and the record's commit, not a date, says
-      # whether it moved), and a push in mode "open" only when a scan has
-      # completed at all; in mode "open" an edit is skipped when a record
-      # exists against the base branch's current commit, whatever head it
-      # names, since a later head is not a reason to run in that mode but
-      # a moved base still is. Otherwise the job scans. The settings job
-      # runs this same script first, so this step decides only an event
-      # that one could not decide, or a re-run.
+      # Only a completed scan leaves a record. Match the base branch and
+      # its current commit, since a base push raises no pull request event.
+      # In "open" mode that covers a push or a non-base edit on any head.
+      # In "push" mode only a non-base edit can skip, and the head must
+      # also match. A change of base branch always needs a new scan.
+      # The settings job runs the same script first when it can.
       - name: Skip an edit or a push that a recorded scan already covers
         if: (github.event.action == 'edited' && github.event.changes.base == null) || (github.event.action == 'synchronize' && env.KIT_SECURITY_SCAN == 'open')
         env:
