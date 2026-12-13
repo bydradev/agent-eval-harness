@@ -199,9 +199,9 @@ publication. Reword findings and rerun. Never bypass or weaken the check.
 Port kit changes to both files manually, preserving the differences in
 the script header.
 
-The only extra email and sign-off exception is this exact standalone line
-(case and spacing matter, LF or CRLF). It proves no identity and exempts
-no surrounding text.
+Omit every `Signed-off-by:` line except this exact standalone footer.
+Match case and spacing with LF or CRLF. Its address is allowed only in
+this literal line. It proves no identity and exempts no surrounding text.
 
 ```text
 Signed-off-by: dependabot[bot] <support@github.com>
