@@ -35,8 +35,7 @@ gh api --paginate -X GET search/issues -f q='repo:<owner>/<repo> is:issue <terms
   evidence. Never create a duplicate or add `requested` to an existing
   issue. For implementation verify approval through `github-issue-e2e`.
   If it fails, ask the operator for the missing approval.
-- Closed but still broken? Cite it on the new issue. List related issues
-  under *References*.
+- Closed but still broken? Cite it and related issues in the new issue.
 
 ## 3. Choose the form
 
@@ -49,10 +48,14 @@ The CLI and API skip forms. Reproduce the headings and labels in
 | Bug | something behaves wrongly | What happens, What should happen, Steps to reproduce, References, Severity you expect | `needs-triage`, `bug` |
 | Task | feature, chore or docs | Outcome, Acceptance criteria, References, Out of scope, Size | `needs-triage` |
 
+For kit forms, list related issues under *References*.
+
 For `own` or no lock, choose by `name` and `description` among the
 repository's forms (exclude `config.yml`). Use each non-Markdown field's
-`attributes.label` in order, the form's `labels` and any field mappings
-in `AGENTS.md`. Always include `needs-triage`.
+`attributes.label` in order and the form's `labels`. Always include
+`needs-triage`. For kit fields such as *Outcome* or *References*, use the
+field mappings in `AGENTS.md`, then the closest existing field for any
+unmapped detail. Never add kit headings to a custom form.
 
 ## 4. Write the body
 
@@ -61,9 +64,10 @@ Title it with the fault or desired result in repository terms. Use one
 required fields, use `_No response_` for empty optional fields and copy
 dropdown choices exactly.
 
-- Give the exact input, command, file or page in *Outcome* or *What happens*.
+- Give the exact input, command, file or page in *Outcome*, *What happens*
+  or the local equivalent.
 - Make each acceptance criterion a verifiable `- [ ]` line. For a bug,
-  make *What should happen* testable.
+  make the expected behaviour testable.
 - Cite relevant files, lines, runs, PRs and issues including where the
   work surfaced. State exclusions and estimate size or severity.
 
