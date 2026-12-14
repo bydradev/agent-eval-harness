@@ -204,5 +204,5 @@ Merge only with separate explicit operator authority for this PR and after
 all repository merge gates pass. Recheck approval before merging.
 
 Whoever closes the issue, including an agent merging a closing
-PR, must verify closure and remove `in-progress`. If someone else will
-merge, include this cleanup in the handoff. Never assume closing removed it.
+PR, must verify closure and remove `in-progress`. Read the issue again to
+verify the label is absent. If someone else will merge, hand off both steps.

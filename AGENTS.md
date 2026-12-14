@@ -136,7 +136,7 @@ GitHub Issues are the backlog. Date status and links in `docs/current-work.md`.
 - Record direct requests with `requested` on a new issue only. Before pickup,
   load `github-issue-e2e`. Verify the recorded request or `agent:approved`
   (operator only). Stay in scope. Put `Closes #<n>` in the PR body.
-  Remove `in-progress` on closure, including by merge.
+  Remove `in-progress` on closure, including by merge. Verify it is gone.
 - Implementers, keep discoveries separate. With operator authority to file,
   use `github-issue-file` and `needs-triage`. Otherwise report privately.
   Never put security reports in issues.

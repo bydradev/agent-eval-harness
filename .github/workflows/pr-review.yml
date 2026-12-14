@@ -49,9 +49,9 @@ jobs:
   # so this job reads both, checks each value and passes them on.
   settings:
     name: pr-review settings
-    # A group of its own, with the review job's cancel rule: a newer run
-    # cancels an older one still reading its settings, so the older one's
-    # review job never starts after the newer one's and cancels it.
+    # In this group every event except an edit requests cancellation of
+    # older settings work. This keeps a slow settings read from starting
+    # a stale review. The review group has its own rule for pushes.
     concurrency:
       group: pr-review-settings-${{ github.event.pull_request.number || github.event.inputs.pr }}
       cancel-in-progress: ${{ github.event.action != 'edited' }}
@@ -595,21 +595,15 @@ jobs:
     # name, so another workflow's job may share it, but not the settings
     # job.
     name: pr-review
-    # Concurrency sits on the job, not the workflow: a run whose job is
-    # skipped (a push in "open" mode) then never cancels a review in flight.
-    # A body edit never cancels a review in flight: whether its closing
-    # references changed is only known inside the job, and a no-op edit
-    # that cancelled a real review would then skip itself and end green. It
-    # waits its turn instead; a later push cancels both in push mode. An edit the
-    # settings job already skipped never starts this job; one it deferred,
-    # because another review was in flight, waits here as before.
+    # A skipped job never enters this group. Edits wait because they may
+    # still skip after checking the previous report. Another run can
+    # displace a pending job even when the running review continues.
     concurrency:
       group: pr-review-${{ github.event.pull_request.number || github.event.inputs.pr }}
-      # With the timeout as a repository variable the settings job is
-      # skipped, so a push is not filtered before this job starts: in mode
-      # open (or when the mode is only in the settings file) it must not
-      # cancel a review it may then leave unreplaced. In push mode it still
-      # does, as before.
+      # For valid enabled modes, a synchronize event requests cancellation
+      # only with the push variable. File-only push waits even if settings
+      # resolved it. With the timeout variable this job reads the file
+      # after joining the group. An open-mode push may still skip.
       cancel-in-progress: ${{ github.event.action != 'edited' && (github.event.action != 'synchronize' || (vars.KIT_REVIEW_MODE != '' && vars.KIT_REVIEW_MODE != 'open')) }}
     needs: settings
     # Also when the settings job failed: the first steps then fail this
@@ -1367,8 +1361,8 @@ jobs:
       # the last report's reviewed head and the conclusion of this
       # workflow's latest completed run on it (a dispatched run's workflow
       # run has the dispatch ref's commit as its head, so it counts as
-      # none and the push is reviewed). In push mode the push cancels a review
-      # in flight (job concurrency), so the new head's run takes over from it.
+      # none and the push is reviewed). Push mode bypasses this skip
+      # regardless of whether the job had to wait.
       - name: Skip a push in mode "open" once a review succeeded
         if: github.event.action == 'synchronize' && env.KIT_REVIEW_MODE == 'open'
         env:
