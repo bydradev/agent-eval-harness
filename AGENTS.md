@@ -159,9 +159,9 @@ installation* in `bydradev/gh-agent-kit`'s `docs/setup.md` at the `ref` in
 
 ### Using the harness
 
-An agent asked to set up or run a suite, not to change the harness, follows
-`docs/agent-guide.md`; the branch, PR and issue rules here don't apply to
-that work, which happens in the suite's own folder.
+For suite setup or execution alone, follow [the agent guide](docs/agent-guide.md).
+Work in the suite's folder. This repository's branch, PR and issue rules
+do not apply to that work.
 
 ### Public repository content
 
@@ -194,10 +194,9 @@ Run `node .github/scripts/public-content.mjs` before publication.
 | Other text, including comments and the final squash | `--text=<file>` |
 
 `--files` checks added lines except in the checker and its tests.
-The `public-content` workflow checks PRs and pushes to `main` after
-publication. Reword findings and rerun. Never bypass or weaken the check.
-Port kit changes to both files manually, preserving the differences in
-the script header.
+Hosted `public-content` checks PRs and `main` pushes after publication.
+Reword findings and rerun. Never bypass or weaken the check. Port kit
+changes manually to both files, preserving the script header's exceptions.
 
 Omit every `Signed-off-by:` line except this exact standalone footer.
 Match case and spacing with LF or CRLF. Its address is allowed only in

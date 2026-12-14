@@ -1,6 +1,6 @@
-Repository-specific security focus for an evaluation harness that runs
-untrusted model-written code on the operator's machine. The scanner reads
-this file as its first focus.
+# Security review
+
+Start here. The harness runs untrusted model-written code on the operator's machine.
 
 - Isolation: a change must not widen what a sandboxed run can read, write,
   execute or reach (sandbox profile, temp folders, proxy allowlist, check

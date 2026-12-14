@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Security issue?** Don't file it here. Use the project's documented private channel. If none is listed, ask a maintainer for one without sharing details.
+        **Security issue?** Don't file it here. Follow this repository's `SECURITY.md`. If no private channel is clear, ask a maintainer without sharing details.
   - type: textarea
     id: observed
     attributes:
