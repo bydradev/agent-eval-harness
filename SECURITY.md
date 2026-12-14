@@ -13,7 +13,8 @@ get no backports.
 
 ## Handling reports
 
-A proof of concept and a suggested fix are welcome in the private advisory.
+Include a proof of concept in the private advisory only when needed to
+reproduce and confirm the report. Suggested fixes are welcome there.
 The maintainer provides updates there until the report is fixed or declined,
 with no guaranteed response time.
 
