@@ -15,9 +15,11 @@ only the named work. For a waived issue, start a PR body line with
 
 Never describe a vulnerability, an exposed secret or anything an attacker
 could use in an issue, comment or PR, even in a private repository. Stop.
-Tell the operator only in a private session. Point to a private reporting
-channel documented on the trusted base if one exists. Otherwise ask the
-operator privately how to proceed. File a private report only if asked.
+Tell the operator only in a private session. Use the trusted base's
+`SECURITY.md` to identify the private channel. If the policy is missing,
+check other reporting guidance on that base. If the route is unclear,
+unavailable or inconsistent, ask the operator privately without disclosing
+details. Send a private report only at the operator's explicit request.
 
 ## 2. Search for a duplicate first
 

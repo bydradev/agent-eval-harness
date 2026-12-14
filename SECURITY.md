@@ -2,21 +2,21 @@
 
 ## Reporting a vulnerability
 
-GitHub private vulnerability reporting is the only security channel for this
-repository. Open the repository's **Security** tab and choose **Report a
-vulnerability**. Do not open a public issue for anything exploitable or for
-information that would make exploitation easier.
+Use GitHub private vulnerability reporting. On the repository’s security page, choose **Report a vulnerability**. If the option is missing, ask a maintainer for a private channel without sharing details.
 
-A proof of concept may be included in the private advisory when it is needed
-to reproduce and confirm the report, and a suggested fix is welcome there
-too. The maintainer reads and answers reports as time allows, best effort,
-with no set response time, and keeps the reporter updated in the advisory
-until the report is fixed or declined.
+Describe the affected version or component, the impact and how to reproduce the problem safely. Omit secrets and personal data. Keep reports out of issues, pull requests, discussions and commits. Coordinate disclosure with the maintainer before publishing any details.
 
 ## Supported versions
 
 Security fixes land on `main` and ship in the next release. Earlier releases
 get no backports.
+
+## Handling reports
+
+Include a proof of concept in the private advisory only when needed to
+reproduce and confirm the report. Suggested fixes are welcome there.
+The maintainer provides updates there until the report is fixed or declined,
+with no guaranteed response time.
 
 ## Scope
 
