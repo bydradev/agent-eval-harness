@@ -96,7 +96,8 @@ section). Two kinds:
   describes it for graders; `hidden/` holds tests that catch it.
   Examples: [`E1`](../examples/suite/tasks/E1), a bug to fix, and
   [`E3`](../examples/suite/tasks/E3), a `report` task whose key lists the
-  planted bugs and the decoys (correct code that looks wrong).
+  planted bugs and the decoys (correct code that looks wrong). `E3` has no
+  `hidden/`, since a report is graded against its key.
 
 Fill in `scenario` (a one-line summary shown to graders), `voice` (how the
 prompt is written, for example `terse` or `detailed`, also shown to

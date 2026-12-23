@@ -57,16 +57,23 @@ test("example packets: E2 shows the merged diff, E3 the answer key and the plant
   assert.ok(packet("E3").includes(task("E3", "plant.patch")));
 });
 
-test("example E3: the plant adds the two bugs its key describes, and the module is right without it", async () => {
+test("example E3: a line is rounded half up exactly, so its key misses no rounding bug", async () => {
+  const { lineTotal } = await import(pathToFileURL(path.join(HARNESS, "examples", "repo-src", "invoice.mjs")).href);
+  const wrong = [];
+  for (let m = 0; m <= 600; m++) for (let r = 0; r <= 15000; r += 50) if (lineTotal({ minutes: m, hourlyCents: r }) !== Number((BigInt(m * r) * 2n + 60n) / 120n)) wrong.push([m, r]);
+  assert.deepEqual(wrong, []);
+});
+
+test("example E3: the plant adds the two bugs its key describes, and neither is there without it", async () => {
   const repo = buildRepo(tempDir("examples-"));
-  const line = (unitCents) => ({ quantity: 1, unitCents });
+  const line = (hourlyCents) => ({ minutes: 60, hourlyCents });
   const outcomes = async (name) => {
     // A new name for each version: Node caches a module by its URL.
     fs.copyFileSync(path.join(repo, "invoice.mjs"), path.join(repo, name));
     const m = await import(pathToFileURL(path.join(repo, name)).href);
     const lines = [line(100), line(900)];
     m.largestLines(lines, 1);
-    return { atThreshold: m.invoiceTotal([line(10000)]), listAfter: lines.map((l) => l.unitCents) };
+    return { atThreshold: m.invoiceTotal([line(10000)]), listAfter: lines.map((l) => l.hourlyCents) };
   };
   assert.deepEqual(await outcomes("before.mjs"), { atThreshold: 9000, listAfter: [100, 900] });
   execFileSync("git", ["-C", repo, "apply", path.join(suite, "tasks", "E3", "plant.patch")]);

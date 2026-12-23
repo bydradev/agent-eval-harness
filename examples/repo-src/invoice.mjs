@@ -3,10 +3,10 @@ import { add } from "./calc.mjs";
 
 export const DISCOUNT_FROM = 10000;
 
-// One line's cost. A quantity can be fractional (hours), so each line is
-// rounded to a whole cent: the lines printed on an invoice must add up to its total.
-export function lineTotal({ quantity, unitCents }) {
-  return Math.round(quantity * unitCents);
+// One line's cost: whole minutes at an hourly rate. Each line is rounded to a
+// whole cent, so the lines printed on an invoice add up to its subtotal.
+export function lineTotal({ minutes, hourlyCents }) {
+  return Math.round((minutes * hourlyCents) / 60);
 }
 
 // Sum of the lines, less 10% on orders of DISCOUNT_FROM cents or more.

@@ -21,7 +21,7 @@ evidence that the module is correct.
 
 - **D1, rounding each line** (`lineTotal`): rounding the lines before adding
   them up can differ by a cent or so from rounding the sum once. The comment
-  says why it is done: the printed lines must add up to the total.
+  says why it is done: the printed lines add up to the subtotal.
 - **D2, `reduce(add, 0)`** (`invoiceTotal`): `reduce` also passes the index
   and the array, but `add` uses only its first two arguments.
 

@@ -1,8 +1,8 @@
 diff --git a/invoice.mjs b/invoice.mjs
-index 971c715..3c87f01 100644
+index e591cb0..1d6d380 100644
 --- a/invoice.mjs
 +++ b/invoice.mjs
-@@ -12,10 +12,10 @@ export function lineTotal({ quantity, unitCents }) {
+@@ -12,10 +12,10 @@ export function lineTotal({ minutes, hourlyCents }) {
  // Sum of the lines, less 10% on orders of DISCOUNT_FROM cents or more.
  export function invoiceTotal(lines) {
    const subtotal = lines.map(lineTotal).reduce(add, 0);
