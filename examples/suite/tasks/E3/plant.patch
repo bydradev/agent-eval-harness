@@ -1,0 +1,17 @@
+diff --git a/invoice.mjs b/invoice.mjs
+index e591cb0..1d6d380 100644
+--- a/invoice.mjs
++++ b/invoice.mjs
+@@ -12,10 +12,10 @@ export function lineTotal({ minutes, hourlyCents }) {
+ // Sum of the lines, less 10% on orders of DISCOUNT_FROM cents or more.
+ export function invoiceTotal(lines) {
+   const subtotal = lines.map(lineTotal).reduce(add, 0);
+-  return subtotal >= DISCOUNT_FROM ? Math.round(subtotal * 0.9) : subtotal;
++  return subtotal > DISCOUNT_FROM ? Math.round(subtotal * 0.9) : subtotal;
+ }
+ 
+ // The n most expensive lines, dearest first. Leaves the caller's list as it is.
+ export function largestLines(lines, n) {
+-  return [...lines].sort((a, b) => lineTotal(b) - lineTotal(a)).slice(0, n);
++  return lines.sort((a, b) => lineTotal(b) - lineTotal(a)).slice(0, n);
+ }

@@ -1,7 +1,8 @@
 #!/bin/sh
-# Builds the example task's repository at examples/suite/repos/calc (or the
-# folder given) from
-# examples/repo-src, then the task's plant (examples/suite/tasks/E1/plant.patch).
+# Builds the example tasks' repository at examples/suite/repos/calc (or the
+# folder given) from examples/repo-src. Its one commit is every task's base
+# commit; for a planted task, a run then applies its plant.patch
+# (examples/suite/tasks/<id>/).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 # Optional argument: a new folder to build it in instead (tests running at
@@ -25,5 +26,5 @@ export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:
 export GIT_CEILING_DIRECTORIES="$(dirname "$repo")" GIT_DIR="$repo/.git" GIT_WORK_TREE="$repo"
 git -C "$repo" init -q -b main
 git -C "$repo" add -A
-git -C "$repo" -c commit.gpgsign=false commit -q -m "calc: add and mean"
+git -C "$repo" -c commit.gpgsign=false commit -q -m "calc: add, mean and invoice totals"
 echo "built $repo at $(git -C "$repo" rev-parse --short HEAD)"

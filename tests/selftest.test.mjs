@@ -1,6 +1,7 @@
-// The example suite's self-tests: the oracle (the plant reversed) must pass
-// every check; noop (no change) must fail the hidden one. macOS only
-// (sandbox-exec); builds the example repository first.
+// The example suite's self-tests: the oracle (E1's plant reversed, E2's merged
+// diff) must pass every check; noop (no change) must fail the hidden one. E3
+// is a report task: neither changes anything, and both pass its guard. macOS
+// only (sandbox-exec); builds the example repository first.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -11,9 +12,9 @@ import { HARNESS } from "../harness/config.mjs";
 import { tempDir } from "./tmp.mjs";
 
 const suite = path.join(HARNESS, "examples", "suite");
-const run = (model) => {
-  execFileSync(process.execPath, [path.join(HARNESS, "harness", "run.mjs"), "--suite", suite, "E1", model, "1"], { stdio: "ignore", env: { PATH: process.env.PATH, HOME: process.env.HOME } });
-  return JSON.parse(fs.readFileSync(path.join(suite, "runs", model, "E1", "t1", "result.json"), "utf8"));
+const run = (model, task = "E1") => {
+  execFileSync(process.execPath, [path.join(HARNESS, "harness", "run.mjs"), "--suite", suite, task, model, "1"], { stdio: "ignore", env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+  return JSON.parse(fs.readFileSync(path.join(suite, "runs", model, task, "t1", "result.json"), "utf8"));
 };
 
 test("example suite: oracle passes, noop fails the hidden check", { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" }, () => {
@@ -23,6 +24,24 @@ test("example suite: oracle passes, noop fails the hidden check", { skip: proces
   const noop = run("noop");
   assert.deepEqual(noop.checks.map((c) => [c.name, c.pass]), [["tests", true], ["mean-hidden", false]]);
   assert.deepEqual(noop.ignored_files, []);
+});
+
+test("example E2 (replay): the merged diff passes every check, noop fails the hidden one", { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" }, () => {
+  execFileSync(path.join(HARNESS, "examples", "make-example-repo.sh"), { stdio: "ignore" });
+  const oracle = run("oracle", "E2");
+  assert.deepEqual(oracle.checks.map((c) => [c.name, c.pass]), [["tests", true], ["median-hidden", true]]);
+  assert.deepEqual(oracle.changed_files, ["calc.mjs", "test/median.test.mjs"]);
+  const noop = run("noop", "E2");
+  assert.deepEqual(noop.checks.map((c) => [c.name, c.pass]), [["tests", true], ["median-hidden", false]]);
+});
+
+test("example E3 (report): oracle and noop change nothing and pass the guard", { skip: process.platform !== "darwin" && "sandbox-exec is macOS only" }, () => {
+  execFileSync(path.join(HARNESS, "examples", "make-example-repo.sh"), { stdio: "ignore" });
+  for (const model of ["oracle", "noop"]) {
+    const r = run(model, "E3");
+    assert.deepEqual(r.checks.map((c) => [c.name, c.pass]), [["tests", true]], model);
+    assert.deepEqual(r.changed_files, [], model);
+  }
 });
 
 // Runs E1 under noop with its checks replaced (a check's command stands for code

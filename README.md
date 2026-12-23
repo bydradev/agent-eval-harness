@@ -50,6 +50,16 @@ node --test tests/*.test.mjs                              # unit tests, plus the
 
 Results go to `examples/suite/runs/<model>/E1/t1/`.
 
+The suite has one invented example of each kind of task to copy from:
+
+| Task | Kind | `oracle` | `noop` |
+|---|---|---|---|
+| [`E1`](examples/suite/tasks/E1) | Planted bug to fix | passes every check | fails the hidden check |
+| [`E2`](examples/suite/tasks/E2) | Replay of a merged pull request | passes every check | fails the hidden check |
+| [`E3`](examples/suite/tasks/E3) | Planted bugs to report, with decoys; graded against its `key.md` | passes its guard check | passes its guard check |
+
+They show the format. They are too small to compare models with.
+
 ## A suite
 
 ```text
