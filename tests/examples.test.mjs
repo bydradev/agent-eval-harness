@@ -25,9 +25,9 @@ function copySuite(...ids) {
   return d;
 }
 
-test("example packets: E2 shows the merged diff, E3 the answer key and the plant", () => {
-  const d = copySuite("E2", "E3");
-  for (const t of ["E2", "E3"]) {
+test("example packets: E1 shows its answer key, E2 the merged diff, E3 the answer key and the plant", () => {
+  const d = copySuite("E1", "E2", "E3");
+  for (const t of ["E1", "E2", "E3"]) {
     const run = path.join(d, "runs", "vendor/model", t, "t1");
     fs.mkdirSync(run, { recursive: true });
     fs.writeFileSync(path.join(run, "result.json"), JSON.stringify({ task: t, trial: 1, checks: [], changed_files: [], lines_changed: 0, commits_made: 0 }));
@@ -36,6 +36,7 @@ test("example packets: E2 shows the merged diff, E3 the answer key and the plant
   }
   execFileSync(process.execPath, [path.join(HARNESS, "scoring", "packets.mjs"), "--suite", d, "r1", "vendor/model"], { stdio: "pipe" });
   const packet = (t) => fs.readFileSync(path.join(d, "grading", "r1", "packets", `${t}.md`), "utf8");
+  assert.ok(packet("E1").includes(task("E1", "key.md")));
   assert.ok(packet("E2").includes(task("E2", "reference.diff")));
   assert.ok(packet("E3").includes(task("E3", "key.md")));
   assert.ok(packet("E3").includes(task("E3", "plant.patch")));
