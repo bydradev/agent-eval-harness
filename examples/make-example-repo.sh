@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds the example tasks' repository at examples/suite/repos/calc (or the
 # folder given) from examples/repo-src. Its one commit is every task's base
-# commit; a run applies the task's plant (examples/suite/tasks/<id>/plant.patch).
+# commit; for a planted task, a run then applies its plant.patch
+# (examples/suite/tasks/<id>/).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 # Optional argument: a new folder to build it in instead (tests running at
