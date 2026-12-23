@@ -1,0 +1,14 @@
+{
+ "id": "E2",
+ "kind": "replay",
+ "repo": "calc",
+ "base_commit": "main",
+ "scenario": "Small feature: add median() beside mean(), from the issue a merged pull request closed.",
+ "deliverable": "code",
+ "voice": "detailed",
+ "checks": [
+  { "name": "tests", "when": "visible", "cmd": "node --test" },
+  { "name": "median-hidden", "when": "hidden", "cmd": "node --test test/median.test.mjs" }
+ ],
+ "max_minutes": 10
+}

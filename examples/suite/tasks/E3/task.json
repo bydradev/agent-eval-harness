@@ -1,0 +1,13 @@
+{
+ "id": "E3",
+ "kind": "planted",
+ "repo": "calc",
+ "base_commit": "main",
+ "scenario": "Review a small module for bugs and report them without changing it: two planted bugs and two decoys.",
+ "deliverable": "report",
+ "voice": "terse",
+ "checks": [
+  { "name": "tests", "when": "visible", "cmd": "node --test" }
+ ],
+ "max_minutes": 10
+}

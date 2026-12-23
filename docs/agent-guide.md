@@ -91,8 +91,12 @@ section). Two kinds:
 - **Replay**: a merged pull request. `base_commit` is the commit before it;
   `prompt.md` is the issue or request as the person wrote it;
   `reference.diff` is the merged change; `hidden/` holds the PR's tests.
+  Example: [`E2`](../examples/suite/tasks/E2).
 - **Planted**: a problem added on purpose. `plant.patch` adds it; `key.md`
   describes it for graders; `hidden/` holds tests that catch it.
+  Examples: [`E1`](../examples/suite/tasks/E1), a bug to fix, and
+  [`E3`](../examples/suite/tasks/E3), a `report` task whose key lists the
+  planted bugs and the decoys (correct code that looks wrong).
 
 Fill in `scenario` (a one-line summary shown to graders), `voice` (how the
 prompt is written, for example `terse` or `detailed`, also shown to
