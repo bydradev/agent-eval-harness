@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/bydradev/agent-eval-harness/compare/v0.3.0...v0.4.0) (2026-12-24)
+
+
+### Features
+
+* add replay and report examples to the example suite ([65d57d3](https://github.com/bydradev/agent-eval-harness/commit/65d57d3fa6292a19cb59ed2b4fe37d56c915c22a)), closes [#43](https://github.com/bydradev/agent-eval-harness/issues/43)
+
 ## [0.3.0](https://github.com/bydradev/agent-eval-harness/compare/v0.2.0...v0.3.0) (2026-12-11)
 
 
