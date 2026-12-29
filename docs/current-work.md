@@ -85,3 +85,10 @@ Nothing.
 ## Not set up yet
 
 Nothing.
+
+## 2026-12-29 · Agent tooling refresh
+
+Adopt [gh-repo-bootstrapper v0.31.7](https://github.com/bydradev/gh-repo-bootstrapper/releases/tag/v0.31.7) for the generated agent guidance,
+review and verification skills, branch protection runbook and PR title check.
+Update the [gh-agent-kit installation](../.github/gh-agent-kit.lock) to
+[v0.13.0](https://github.com/bydradev/gh-agent-kit/releases/tag/v0.13.0).
