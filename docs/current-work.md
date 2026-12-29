@@ -85,3 +85,8 @@ Nothing.
 ## Not set up yet
 
 Nothing.
+
+## 2026-12-29 · Agent tooling refresh
+
+The rollout updates the repository's [gh-agent-kit installation](../.github/gh-agent-kit.lock) to [v0.13.0](https://github.com/bydradev/gh-agent-kit/releases/tag/v0.13.0).
+The generated agent guidance and title check come from [gh-repo-bootstrapper v0.31.0](https://github.com/bydradev/gh-repo-bootstrapper/releases/tag/v0.31.0).
