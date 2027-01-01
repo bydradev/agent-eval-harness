@@ -207,3 +207,9 @@ this literal line. It proves no identity and exempts no surrounding text.
 ```text
 Signed-off-by: dependabot[bot] <support@github.com>
 ```
+
+### Code review rules
+
+- Read [public-content-check](.agents/skills/public-content-check/SKILL.md)
+  first, then check the PR title, body, commits and files against
+  [Public repository content](#public-repository-content).
