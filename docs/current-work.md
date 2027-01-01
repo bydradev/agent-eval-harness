@@ -8,11 +8,7 @@ Date each entry, and delete it once it no longer applies.
 
 ## In progress
 
-- 2027-01-02 · Publication rules transition ([#51](https://github.com/bydradev/agent-eval-harness/pull/51)).
-  Keep the publication rules in `AGENTS.md` and `public-content-check` in sync.
-  Check the review workflow’s skill selection against the merged base before
-  shortening `AGENTS.md`. Confirm restoration in the follow-up PR’s log and
-  remove this entry in that PR.
+Nothing.
 
 ## Done
 
