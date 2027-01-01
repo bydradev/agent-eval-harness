@@ -1,5 +1,6 @@
 # The kit's settings; a repository variable of the same name wins.
 KIT_REVIEW_MODE: push
+KIT_REVIEW_SKILLS: public-content-check
 KIT_SECURITY_SCAN: open
 KIT_ISSUE_TRIAGE: on
 KIT_UPDATE_CHECK: on
