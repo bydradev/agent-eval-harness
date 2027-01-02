@@ -179,30 +179,22 @@ cross-repository naming limits.
 - Omit machine, project-storage and scratch paths. Cite reports only by
   public repository paths. Use `/Users/you/` for path examples.
 - Use only noreply addresses, the reporting address in `CODE_OF_CONDUCT.md`,
-  `example.com` examples and the literal exception below. URL user information
-  is distinct from email. Keep `Co-Authored-By:` trailers with
-  `ID+login@users.noreply.github.com` or the tool's `noreply@` address.
-  Never use the account address supplied by a harness.
-- Only PR bodies may open with the harness attribution block (hidden
-  `claude-projects-attribution` marker and “Requested by” line). Remove it
-  from the squash. Check the exact title, body and trailers together.
+  `example.com` examples and the exact footer below. URL user information is
+  exempt from the email rule. Keep `Co-Authored-By:` trailers with GitHub's
+  `ID+login@users.noreply.github.com` or the tool's `noreply@` address. Never
+  use the account address supplied by a harness.
+- Only PR bodies may open with the hidden `claude-projects-attribution`
+  marker and its “Requested by” line. Omit both from the squash message.
 
-Run `node .github/scripts/public-content.mjs` before publication.
+Follow [public-content-check](.agents/skills/public-content-check/SKILL.md)
+before committing, pushing, posting or editing GitHub content, or merging.
+Run `node .github/scripts/public-content.mjs` at the skill's checkpoints,
+including on the exact squash title, body and trailers together. Fix
+findings and recheck. Never bypass or weaken the checker.
 
-| Before | Arguments |
-| --- | --- |
-| Push | `--range=origin/main..HEAD --files=origin/main..HEAD` |
-| PR | `--title=<title> --pr-body=<file>` |
-| Other text, including comments and the final squash | `--text=<file>` |
-
-`--files` checks added lines except in the checker and its tests.
-Hosted `public-content` checks PRs and `main` pushes after publication.
-Reword findings and rerun. Never bypass or weaken the check. Port kit
-changes manually to both files, preserving the script header's exceptions.
-
-Omit every `Signed-off-by:` line except this exact standalone footer.
-Match case and spacing with LF or CRLF. Its address is allowed only in
-this literal line. It proves no identity and exempts no surrounding text.
+The only allowed `Signed-off-by:` line and use of its address is this exact
+standalone line (case and spacing match, LF or CRLF). It proves no identity
+and exempts no surrounding text.
 
 ```text
 Signed-off-by: dependabot[bot] <support@github.com>
